@@ -73,6 +73,14 @@ class MainActivity : Activity() {
         capture.addView(Ui.button(this, "Stop screen capture") { SessionController.stopCapture(this) })
         page.addView(capture)
 
+        val farming = Ui.panel(this)
+        farming.addView(Ui.label(this, "Material domains", 19f, bold = true))
+        farming.addView(Ui.label(this, "Use English screen text to enter a domain, attack, collect the selected reward and repeat within your Waveplate budget.", 14f, Ui.muted))
+        farming.addView(Ui.button(this, "Set up domain farming", true) {
+            startActivity(Intent(this, DomainSettingsActivity::class.java))
+        })
+        page.addView(farming)
+
         val learn = Ui.panel(this)
         learn.addView(Ui.label(this, "03  ·  Teach one visual action", 19f, bold = true))
         learn.addView(Ui.label(this, "Visit a game menu, then return here. Select a distinctive button from the last captured game image.", 14f, Ui.muted))
@@ -118,7 +126,7 @@ class MainActivity : Activity() {
             }.onFailure { showError(it.message ?: "Invalid package") }
         })
         page.addView(advanced)
-        page.addView(Ui.label(this, "0.1 · Feasibility prototype\nDaily farming and character combat are not verified in this release. Keep the phone unlocked and the game visible.", 13f, Ui.warning))
+        page.addView(Ui.label(this, "0.2 · English OCR prototype\nKeep the phone unlocked and the game visible. Test the domain exercise in the touch lab before calibrating a game domain.", 13f, Ui.warning))
         Ui.gap(page, 20)
         setContentView(scroll)
         Ui.insetRoot(this, scroll)
@@ -142,6 +150,7 @@ class MainActivity : Activity() {
         status.text = s.status
         metrics.text = "Capture ${if (s.captureActive) "on" else "off"}  ·  ${s.frameCount} frames  ·  ${s.taps} taps\n" +
             "Last frame: ${s.frameAgeMs?.let { "${it / 1000}s ago" } ?: "none"}"
+        if (s.domainRuns > 0 || s.waveplatesCommitted > 0) metrics.append("\n${s.domainRuns} domain runs · ${s.waveplatesCommitted} Waveplates reserved for claims")
         controls.text = if (s.accessibilityConnected) "Touch control connected" else "Enable JH WuWa touch control in Android Accessibility settings."
         calibration.text = RoutineStore.load(this)?.let { "Saved: ${it.name}\n${it.template.frameWidth} × ${it.template.frameHeight} · ${it.targetPackage}" }
             ?: "No calibration saved"

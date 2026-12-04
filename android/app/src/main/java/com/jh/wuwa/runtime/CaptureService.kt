@@ -44,6 +44,7 @@ class CaptureService : Service() {
     private var displayListenerRegistered = false
     @Volatile private var terminating = false
     private var stopReason = "Capture ended. Start again to grant a new session."
+    private var lastOcrCaptureAt = -1L
     private var lastProcessedAt = 0L
     private var lastImageTimestamp = -1L
     private val imageAccess = Any()
@@ -208,7 +209,12 @@ class CaptureService : Service() {
                 bitmap, GrayFrame(width, height, gray, now),
                 geometry.width, geometry.height, geometry.rotation, permit.packageName,
             )
-            SessionController.acceptFrame(captured, permit)
+            val session = SessionController.domainCaptureSession(permit.packageName)
+            val ocr = if (session != null && (lastOcrCaptureAt < 0 || now - lastOcrCaptureAt >= 350L)) {
+                lastOcrCaptureAt = now
+                SessionController.DomainImage(session, session.capture(plane, geometry.width, geometry.height))
+            } else null
+            SessionController.acceptFrame(captured, permit, ocr)
         } catch (error: RuntimeException) {
             if (!terminating) main.post {
                 terminate("Screen frame could not be read: ${error.message ?: error.javaClass.simpleName}")

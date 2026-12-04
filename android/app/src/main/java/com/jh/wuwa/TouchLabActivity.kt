@@ -2,6 +2,7 @@ package com.jh.wuwa
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Canvas
 import android.graphics.Paint
@@ -57,7 +58,14 @@ class TouchLabActivity : Activity() {
         add("Swipe") { submit { GesturePresets.swipe(pad.moveStart(), pad.moveEnd()) } }
         add("2 fingers") { submit { GesturePresets.moveAndTap(pad.moveStart(), pad.moveEnd(), pad.attackPoint()) } }
         actions.addView(row)
-        actions.addView(Ui.button(this, "Run 3 visual taps", true) { runVisualTest() })
+        val routineButtons = LinearLayout(this).apply { orientation = LinearLayout.HORIZONTAL }
+        fun addRoutineButton(title: String, primary: Boolean = false, action: () -> Unit) {
+            routineButtons.addView(Ui.button(this, title, primary, action),
+                LinearLayout.LayoutParams(0, -2, 1f).apply { topMargin = Ui.dp(this@TouchLabActivity, 8) })
+        }
+        addRoutineButton("Run 3 visual taps", true) { runVisualTest() }
+        addRoutineButton("Test domain OCR") { startActivity(Intent(this, OcrDomainLabActivity::class.java)) }
+        actions.addView(routineButtons)
         actions.addView(Ui.button(this, "Stop and return") { SessionController.stopRoutine("Left touch lab"); finish() })
         if (wide) {
             val controls = Ui.column(this).apply { addView(information); addView(actions) }

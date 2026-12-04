@@ -79,6 +79,7 @@ class ActivityLifecycleTest : IsolatedAndroidTest() {
             val activity = controller.get()
             assertEquals(expectedOrientation, activity.resources.configuration.orientation)
             assertTrue(activityTexts(activity).contains("Run 3 visual taps"))
+            assertTrue(activityTexts(activity).contains("Test domain OCR"))
             assertEquals(1, descendants(activity.window.decorView).filterIsInstance<TouchLabView>().count())
             assertTrue(SessionController.isAllowedPackage(activity.packageName))
             controller.pause()
@@ -90,6 +91,52 @@ class ActivityLifecycleTest : IsolatedAndroidTest() {
             controller.stop().destroy()
         }
         assertFalse(SessionController.isAllowedPackage(application.packageName))
+    }
+
+    @Test
+    @Config(qualifiers = "w891dp-h411dp-land")
+    fun domainLabStartsAtEntryAndRequiresAnActiveSessionForHits() {
+        val controller = Robolectric.buildActivity(OcrDomainLabActivity::class.java).setup()
+        try {
+            val activity = controller.get()
+            val action = descendants(activity.window.decorView).filterIsInstance<android.widget.Button>()
+                .single { it.text == DomainLabScene.ENTRY }
+            assertTrue(SessionController.isAllowedPackage(activity.packageName))
+            action.performClick()
+            assertEquals(DomainLabScene.ENTRY, action.text.toString())
+            assertTrue(activityTexts(activity).contains("Practice claims: 0/2 · Attack hits: 0 · Items received: 0"))
+        } finally {
+            controller.pause().stop().destroy()
+        }
+        assertFalse(SessionController.isAllowedPackage(application.packageName))
+    }
+
+    @Test
+    fun domainLabRequiresTwoHitsAndAClaimForEachSimulatedReward() {
+        val scene = DomainLabScene()
+        repeat(2) { priorClaims ->
+            assertEquals(DomainLabScene.ENTRY, scene.actionText)
+            scene.press()
+            assertEquals(DomainLabScene.COMBAT, scene.actionText)
+            scene.press()
+            assertEquals(DomainLabScene.COMBAT, scene.actionText)
+            scene.press()
+            assertEquals(DomainLabScene.CLAIM, scene.actionText)
+            assertEquals("Waveplates 40", scene.detailText)
+            assertEquals(priorClaims, scene.claims)
+            scene.press()
+            assertEquals(DomainLabScene.REPEAT, scene.actionText)
+            assertEquals("FF Mech Core ×2", scene.detailText)
+            assertEquals((priorClaims + 1) * 2, scene.items)
+            scene.press()
+        }
+        assertEquals(4, scene.totalAttacks)
+        assertEquals(2, scene.claims)
+        assertEquals(DomainLabScene.REPEAT, scene.actionText)
+        scene.reset()
+        assertEquals(0, scene.items)
+        assertEquals(0, scene.totalAttacks)
+        assertEquals(DomainLabScene.ENTRY, scene.actionText)
     }
 
     @Test

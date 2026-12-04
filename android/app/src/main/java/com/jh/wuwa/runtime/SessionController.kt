@@ -11,6 +11,9 @@ import android.os.SystemClock
 import com.jh.wuwa.core.GesturePlan
 import com.jh.wuwa.core.GesturePresets
 import com.jh.wuwa.core.GrayFrame
+import com.jh.wuwa.core.OcrDomainRoutine
+import com.jh.wuwa.core.OcrDomainRunner
+import com.jh.wuwa.core.matchesDomainCueText
 import com.jh.wuwa.core.RoutineDecision
 import com.jh.wuwa.core.TapRoutine
 import com.jh.wuwa.core.VisualTapRunner
@@ -41,6 +44,8 @@ data class SessionSnapshot(
     val frameAgeMs: Long?,
     val taps: Int,
     val routineRunning: Boolean,
+    val domainRuns: Int = 0,
+    val waveplatesCommitted: Int = 0,
 )
 
 /**
@@ -73,12 +78,17 @@ object SessionController {
     private var pending: TapRoutine? = null
     private var pendingDeadline = 0L
     private var runner: VisualTapRunner? = null
+    private var pendingDomain: OcrDomainRoutine? = null
+    @Volatile private var domain: OcrSession? = null
+    private var domainRuns = 0
+    private var committedWaveplates = 0
+    private val routineRunning get() = pending != null || runner != null || pendingDomain != null || domain != null
     private var generation = 0L
     private var tickScheduled = false
     private var manualGesture = false
     private var captureStartedAt = 0L
     private var announceFirstFrame = false
-    private data class PendingFrame(val capture: CapturedFrame, val permit: CapturePermit)
+    private data class PendingFrame(val capture: CapturedFrame, val permit: CapturePermit, val ocr: DomainImage?)
     private val pendingFrame = AtomicReference<PendingFrame?>(null)
     private val frameDeliveryScheduled = AtomicBoolean(false)
 
@@ -91,7 +101,7 @@ object SessionController {
                 captureActive, access != null, target, foreground,
                 isAllowedPackage(foreground), status, frameCount,
                 frame?.let { (now - it.gray.capturedAtMs).coerceAtLeast(0L) },
-                taps, pending != null || runner != null,
+                taps, routineRunning, domainRuns, committedWaveplates,
             )
         }
 
@@ -117,7 +127,8 @@ object SessionController {
             labActive = active
             invalidateFocus()
         }
-        if (!active && (runner?.routine?.targetPackage == appPackage || pending?.targetPackage == appPackage)) {
+        if (!active && (runner?.routine?.targetPackage == appPackage || pending?.targetPackage == appPackage ||
+                domain?.runner?.routine?.targetPackage == appPackage || pendingDomain?.targetPackage == appPackage)) {
             stopRoutine("Touch lab left the foreground.")
         }
         if (!active && manualGesture) stopRoutine("Touch lab left the foreground.")
@@ -138,6 +149,8 @@ object SessionController {
             else -> {
                 generation++
                 taps = 0
+                domainRuns = 0
+                committedWaveplates = 0
                 pending = routine
                 pendingDeadline = SystemClock.elapsedRealtime() + ARM_TIMEOUT_MS
                 status = "Waiting for ${routine.targetPackage} and a fresh frame (10 seconds)."
@@ -148,26 +161,69 @@ object SessionController {
         }
     }
 
+    fun startOcrDomain(context: Context, profile: OcrDomainRoutine) = onMain {
+        appContext = context.applicationContext
+        appPackage = context.packageName
+        stopRoutine("Previous routine replaced.")
+        when {
+            !captureActive || access == null || isLocked() -> fail("Unlock the phone, enable accessibility and start capture first.")
+            access?.isGestureInFlight == true -> fail("Wait for the current gesture to finish.")
+            profile.targetPackage != target && profile.targetPackage != appPackage -> fail("Select this profile's target app first.")
+            hasPendingDomainClaim(context, profile.targetPackage) ->
+                fail("An earlier reward claim is unresolved. Check inventory and Waveplates before clearing it.")
+            else -> {
+                pendingDomain = profile
+                taps = 0
+                domainRuns = 0
+                committedWaveplates = 0
+                pendingDeadline = SystemClock.elapsedRealtime() + ARM_TIMEOUT_MS
+                status = "Waiting for the calibrated domain screen (10 seconds)."
+                record("domain_armed", "Bounded OCR routine armed")
+                scheduleTick()
+                publish()
+            }
+        }
+    }
+
+    fun hasPendingDomainClaim(context: Context, targetPackage: String): Boolean =
+        DomainClaimJournal.pending(context, targetPackage)
+
+    /** Call only after explicit user verification of the prior claim and balance. */
+    fun confirmDomainClaimReconciled(context: Context, targetPackage: String): Boolean {
+        check(Looper.myLooper() == Looper.getMainLooper())
+        if (routineRunning || access?.isGestureInFlight == true) return false
+        return DomainClaimJournal.clear(context, targetPackage)
+    }
+
     fun stopRoutine(reason: String = "Stopped by user") = onMain {
         generation++
-        val wasRunning = pending != null || runner != null || manualGesture
+        val wasRunning = routineRunning || manualGesture
+        val unresolved = domain?.runner?.let { active -> active.claimPending &&
+            appContext?.let { hasPendingDomainClaim(it, active.routine.targetPackage) } == true } == true
         announceFirstFrame = false
         runner?.let {
             taps = it.completedTaps
             it.cancel(reason)
         }
+        domain?.let {
+            it.runner.cancel(reason)
+            updateDomainCounters(it)
+            it.close()
+        }
+        domain = null
+        pendingDomain = null
         runner = null
         pending = null
         manualGesture = false
-        status = reason
-        if (wasRunning) record("routine_stopped", reason)
+        status = if (unresolved) "$reason Verify the unresolved reward claim before restarting." else reason
+        if (wasRunning) record("routine_stopped", status)
         publish()
     }
 
     /** Returns whether dispatch was accepted; completion is exposed in status. */
     fun requestGesture(plan: GesturePlan): Boolean {
         check(Looper.myLooper() == Looper.getMainLooper()) { "Call from the main thread." }
-        if (runner != null || pending != null) {
+        if (routineRunning) {
             fail("Stop the routine before using a manual touch test.")
             return false
         }
@@ -227,7 +283,7 @@ object SessionController {
         return JSONObject().apply {
             put("schemaVersion", 1)
             put("app", "JH Wuwa Mobile")
-            put("version", "0.1.0-prototype")
+            put("version", "0.2.0-ocr")
             put("evidenceScope", "Runtime diagnostics; not proof of successful gameplay")
             put("device", JSONObject().apply {
                 put("manufacturer", Build.MANUFACTURER)
@@ -245,6 +301,8 @@ object SessionController {
                 put("lastFrameAgeMs", current.frameAgeMs ?: JSONObject.NULL)
                 put("gesturesCompletedInRoutine", current.taps)
                 put("routineRunning", current.routineRunning)
+                put("domainReceipts", current.domainRuns)
+                put("domainWaveplatesCommitted", current.waveplatesCommitted)
                 put("status", current.status)
                 frame?.let {
                     put("displayWidth", it.displayWidth)
@@ -281,8 +339,8 @@ object SessionController {
 
     internal fun foregroundChanged(packageName: String?) = onMain {
         updateForeground(packageName)
-        val activeRunner = runner
-        if (activeRunner != null && !isRoutineTargetActive(activeRunner.routine.targetPackage)) {
+        val activePackage = domain?.runner?.routine?.targetPackage ?: runner?.routine?.targetPackage
+        if (activePackage != null && !isRoutineTargetActive(activePackage)) {
             stopRoutine("The target app left the foreground. Start again to resume.")
         }
         if (manualGesture && !isAllowedPackage(packageName)) {
@@ -292,9 +350,10 @@ object SessionController {
     }
 
     internal fun captureStarted() = onMain {
+        if (routineRunning) stopRoutine("Capture restarted. Arm a new routine.")
         captureActive = true
         invalidateFocus()
-        pendingFrame.set(null)
+        pendingFrame.getAndSet(null)?.ocr?.bitmap?.recycle()
         frame = null
         frameFocusEpoch = -1L
         frameCount = 0
@@ -308,7 +367,7 @@ object SessionController {
     internal fun captureStopped(reason: String) = onMain {
         captureActive = false
         invalidateFocus()
-        pendingFrame.set(null)
+        pendingFrame.getAndSet(null)?.ocr?.bitmap?.recycle()
         stopRoutine(reason)
         record("capture_stopped", reason)
         publish()
@@ -317,7 +376,7 @@ object SessionController {
     internal fun captureFailed(reason: String) = onMain {
         captureActive = false
         invalidateFocus()
-        pendingFrame.set(null)
+        pendingFrame.getAndSet(null)?.ocr?.bitmap?.recycle()
         stopRoutine(reason)
         record("capture_failed", reason)
         publish()
@@ -335,18 +394,25 @@ object SessionController {
         return CapturePermit(packageName, epoch)
     }
 
-    internal fun acceptFrame(captured: CapturedFrame, permit: CapturePermit) {
-        if (!captureActive || permit.focusEpoch != focusEpoch) return
+    internal data class DomainImage(val session: OcrSession, val bitmap: Bitmap)
+    internal fun domainCaptureSession(packageName: String): OcrSession? =
+        domain?.takeIf { !it.busy && it.runner.routine.targetPackage == packageName }
+
+    internal fun acceptFrame(captured: CapturedFrame, permit: CapturePermit, ocr: DomainImage? = null) {
+        if (!captureActive || permit.focusEpoch != focusEpoch) {
+            ocr?.bitmap?.recycle()
+            return
+        }
         // Keep only the newest frame when the UI thread is busy. Never queue a
         // bitmap-bearing lambda for every capture callback.
-        pendingFrame.set(PendingFrame(captured, permit))
+        pendingFrame.getAndSet(PendingFrame(captured, permit, ocr))?.ocr?.bitmap?.recycle()
         scheduleFrameDelivery()
     }
 
     private val deliverNewestFrame = object : Runnable {
         override fun run() {
             try {
-                pendingFrame.getAndSet(null)?.let { deliverFrame(it.capture, it.permit) }
+                pendingFrame.getAndSet(null)?.let { deliverFrame(it.capture, it.permit, it.ocr) }
             } finally {
                 frameDeliveryScheduled.set(false)
                 if (pendingFrame.get() != null) scheduleFrameDelivery()
@@ -358,19 +424,28 @@ object SessionController {
         if (frameDeliveryScheduled.compareAndSet(false, true)) main.post(deliverNewestFrame)
     }
 
-    private fun deliverFrame(captured: CapturedFrame, permit: CapturePermit) {
-        if (!captureActive || isLocked()) return
+    private fun deliverFrame(captured: CapturedFrame, permit: CapturePermit, ocr: DomainImage?) {
+        if (!captureActive || isLocked()) {
+            ocr?.bitmap?.recycle()
+            return
+        }
         val actual = access?.activePackage()
         updateForeground(actual)
         if (actual != captured.sourcePackage || !isAllowedPackage(actual) ||
             permit.focusEpoch != focusEpoch || permit.packageName != actual ||
-            captured.gray.capturedAtMs - focusChangedAt < FOCUS_SETTLE_MS
-        ) return
-        if (captured.gray.capturedAtMs <= (frame?.gray?.capturedAtMs ?: -1L)) return
+            captured.gray.capturedAtMs - focusChangedAt < FOCUS_SETTLE_MS ||
+            captured.gray.capturedAtMs <= (frame?.gray?.capturedAtMs ?: -1L)
+        ) {
+            ocr?.bitmap?.recycle()
+            return
+        }
         frame = captured
         frameFocusEpoch = permit.focusEpoch
         frameCount++
-        if (announceFirstFrame && runner == null && pending == null && !manualGesture) {
+        if (ocr != null && ocr.session === domain && !ocr.session.busy) {
+            readDomainFrame(ocr, captured, permit)
+        } else ocr?.bitmap?.recycle()
+        if (announceFirstFrame && !routineRunning && !manualGesture) {
             status = "Capturing ${captured.sourcePackage}. Ready for calibration or touch tests."
             announceFirstFrame = false
         }
@@ -393,7 +468,7 @@ object SessionController {
         override fun run() {
             tickScheduled = false
             runTick()
-            if (runner != null || pending != null) scheduleTick()
+            if (routineRunning) scheduleTick()
         }
     }
 
@@ -404,13 +479,17 @@ object SessionController {
     }
 
     private fun runTick() {
-        if (pending == null && runner == null) return
+        if (!routineRunning) return
         if (!captureActive || access == null || isLocked()) {
             stopRoutine("Capture/accessibility unavailable or device locked.")
             return
         }
         refreshForeground()
         val now = SystemClock.elapsedRealtime()
+        if (pendingDomain != null || domain != null) {
+            runDomainTick(now)
+            return
+        }
         pending?.let { armed ->
             if (now >= pendingDeadline) {
                 stopRoutine("Could not get a fresh frame from the target within 10 seconds.")
@@ -468,6 +547,121 @@ object SessionController {
                 }
             }
         }
+    }
+
+    private fun runDomainTick(now: Long) {
+        pendingDomain?.let { profile ->
+            if (now >= pendingDeadline) {
+                stopRoutine("Could not get a fresh frame from the domain within 10 seconds.")
+                return
+            }
+            val current = frame ?: return
+            if (!isRoutineTargetActive(profile.targetPackage) || current.sourcePackage != profile.targetPackage ||
+                !fresh(current)) return
+            if (!profile.matchesDisplay(current.gray.width, current.gray.height, current.displayWidth, current.displayHeight, current.rotation)) {
+                stopRoutine("Capture dimensions changed. Recalibrate the domain.")
+                return
+            }
+            domain = OcrSession(OcrDomainRunner(profile, now))
+            pendingDomain = null
+            status = "Reading the calibrated English domain screen."
+            publish()
+        }
+        val active = domain ?: return
+        val current = frame
+        if (!isRoutineTargetActive(active.runner.routine.targetPackage) || current == null ||
+            current.sourcePackage != active.runner.routine.targetPackage ||
+            now - current.gray.capturedAtMs !in 0..FRAME_STALL_TIMEOUT_MS) {
+            stopRoutine("Domain lost focus or capture stalled.")
+            return
+        }
+        val decision = active.runner.poll(now)
+        if (decision is RoutineDecision.Finished) finishDomain(active, decision.reason)
+    }
+
+    private fun readDomainFrame(image: DomainImage, captured: CapturedFrame, permit: CapturePermit) {
+        val active = image.session
+        val profile = active.runner.routine
+        if (!profile.matchesDisplay(captured.gray.width, captured.gray.height, captured.displayWidth, captured.displayHeight, captured.rotation)) {
+            image.bitmap.recycle()
+            stopRoutine("Capture dimensions changed. Recalibrate the domain.")
+            return
+        }
+        image.session.read(image.bitmap) { lines ->
+            if (domain !== active) return@read
+            refreshForeground()
+            if (!captureActive || permit.focusEpoch != focusEpoch || !isRoutineTargetActive(profile.targetPackage)) {
+                stopRoutine("Domain OCR interrupted by a focus or capture change.")
+                return@read
+            }
+            if (lines == null) {
+                stopRoutine("On-device OCR could not read the screen. No further input was sent.")
+                return@read
+            }
+            if (!fresh(captured)) return@read
+            val now = SystemClock.elapsedRealtime()
+            val awaitingReceipt = active.runner.claimPending
+            val priorRuns = active.runner.completedRuns
+            val decision = active.runner.observe(lines, captured.gray.capturedAtMs, now)
+            val context = appContext ?: return@read stopRoutine("App context unavailable.")
+            if (awaitingReceipt && active.runner.completedRuns > priorRuns &&
+                !DomainClaimJournal.clear(context, profile.targetPackage)) {
+                stopRoutine("Could not save the reward receipt. Check inventory before restarting.")
+                return@read
+            }
+            updateDomainCounters(active)
+            status = active.runner.message
+            when (decision) {
+                RoutineDecision.Wait -> publish()
+                is RoutineDecision.Finished -> finishDomain(active, decision.reason)
+                is RoutineDecision.Tap -> {
+                    val latest = frame
+                    val cues = listOf(profile.entry, profile.combat, profile.claim, profile.cost, profile.repeat)
+                    val anchors = lines.filter { line -> cues.any { matchesDomainCueText(it.text, line.text) } }
+                        .mapNotNull { it.bounds }
+                    if (latest == null || !fresh(latest) || latest.sourcePackage != captured.sourcePackage ||
+                        !domainSceneStable(captured.gray, latest.gray, anchors, decision.point)) {
+                        stopRoutine("The domain screen changed during OCR. Review it before restarting.")
+                        return@read
+                    }
+                    if (!awaitingReceipt && active.runner.claimPending &&
+                        !DomainClaimJournal.reserve(context, profile.targetPackage, profile.waveplatesPerClaim)) {
+                        stopRoutine("Could not save the pending claim. No reward tap was sent.")
+                        return@read
+                    }
+                    updateDomainCounters(active)
+                    val accepted = access?.dispatchPlan(GesturePresets.tap(decision.point), profile.targetPackage, captured) { success ->
+                        if (domain !== active) return@dispatchPlan
+                        active.runner.acknowledgeTap(success, SystemClock.elapsedRealtime())
+                        updateDomainCounters(active)
+                        if (active.runner.finished) finishDomain(active, active.runner.message)
+                        else {
+                            status = active.runner.message
+                            publish()
+                        }
+                    } ?: false
+                    if (!accepted && domain === active) stopRoutine("Android refused the domain gesture. Verify the current screen.")
+                }
+            }
+        }
+    }
+
+    private fun updateDomainCounters(active: OcrSession) {
+        taps = active.runner.completedTaps
+        domainRuns = active.runner.completedRuns
+        val runner = active.runner
+        val reserved = runner.claimPending && appContext?.let { hasPendingDomainClaim(it, runner.routine.targetPackage) } == true
+        committedWaveplates = runner.routine.waveplatesPerClaim * (runner.completedRuns + if (reserved) 1 else 0)
+    }
+
+    private fun finishDomain(active: OcrSession, reason: String) {
+        if (active !== domain) return
+        updateDomainCounters(active)
+        active.close()
+        domain = null
+        status = reason
+        record("domain_finished", "Completed receipts: $domainRuns")
+        publish()
     }
 
     private fun finishRoutine(active: VisualTapRunner, reason: String) {
