@@ -100,3 +100,15 @@ Phoebe, Qingxiao, Roccia, Rover, Suisui and Zani. Tune those by hand.
 **Export flows** saves flows, images and control positions to a file. Export before
 reinstalling: an APK signed by another machine requires uninstalling the old one, which
 deletes local data. Images and controls only fit the screen size they were captured on.
+
+## Check your phone from a PC
+
+With USB debugging on and the phone plugged in, run this from the repository root:
+
+```sh
+python android/tools/phone_check.py --apk jh-wuwa-mobile-0.3.0.apk
+```
+
+It checks the phone, installs the app and captures the game screens you confirm. The result,
+`phone-check/report.txt`, lists the recognised words and app errors without any images. It can
+contain names shown on screen, such as your player name or UID.
