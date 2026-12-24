@@ -4,8 +4,9 @@ Automations run on the phone alone. A flow is a list of steps that repeats for a
 number of loops. The app reads the screen with the same text recognition models as the
 desktop version, without any internet permission.
 
-**Only Fast travel and Daily rewards have been run in the real mobile game**, on one phone with
-game version 4.0 in English. The other flows have not. Reading a whole screen takes that phone 1.3
+**Only these have been run in the real mobile game**, on one phone with game version 4.0 in
+English: Fast travel, Daily rewards, and the fight of Boss echo farm in a Tactical Hologram (won in
+19 seconds; that arena has no echo and no Restart button, so those steps are untested). Reading a whole screen takes that phone 1.3
 to 3.5 seconds, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
 
