@@ -21,6 +21,7 @@ enum class GameControl(val token: String, val title: String) {
     CHARACTER_3("char3", "Team slot 3"),
     INTERACT("interact", "Interact / pick up"),
     LOCK_ON("lock", "Lock on"),
+    MINIMAP("minimap", "Minimap (exact centre)"),
     ;
 
     val tappable: Boolean get() = this != STICK_CENTER && this != STICK_EDGE

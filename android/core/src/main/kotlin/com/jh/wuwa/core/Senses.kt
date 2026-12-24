@@ -17,8 +17,9 @@ data class SenseRequest(
     /** Limits reading to text centred in this area, which is much faster on a busy screen. */
     val area: NormalizedRect? = null,
     val echoes: Boolean = false,
+    val map: MapRequest? = null,
 ) {
-    val isEmpty: Boolean get() = !text && !echoes
+    val isEmpty: Boolean get() = !text && !echoes && map == null
 
     companion object { val NONE = SenseRequest() }
 }
@@ -30,7 +31,7 @@ data class ScreenText(val items: List<TextItem>, val capturedAtMs: Long, val are
 data class ScreenEchoes(val boxes: List<NormalizedRect>, val capturedAtMs: Long)
 
 /** The newest recognition results. They arrive later than frames and carry their own capture time. */
-data class Senses(val text: ScreenText? = null, val echoes: ScreenEchoes? = null) {
+data class Senses(val text: ScreenText? = null, val echoes: ScreenEchoes? = null, val map: MapReading? = null) {
     companion object { val NONE = Senses() }
 }
 

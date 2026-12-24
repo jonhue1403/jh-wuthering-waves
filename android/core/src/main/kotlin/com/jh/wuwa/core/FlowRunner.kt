@@ -44,8 +44,11 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             if (finished) return SenseRequest.NONE
             child?.let { return it.senseRequest }
             val step = flow.steps[stepIndex]
-            return if (step.kind.reads) SenseRequest(true, step.area, step.kind == StepKind.WALK_TO_ECHO)
-            else SenseRequest.NONE
+            return when {
+                step.kind.reads -> SenseRequest(true, step.area, step.kind == StepKind.WALK_TO_ECHO)
+                step.kind == StepKind.FIND_POSITION -> SenseRequest(map = mapRequest)
+                else -> SenseRequest.NONE
+            }
         }
 
     private var stepStartedMs = startedAtMs
@@ -64,6 +67,12 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private var lastNumber: Int? = null
     private var tappedAt: NormalizedPoint? = null
     private var searchTurns = 0
+    private var mapRequest: MapRequest? = null
+    private var lastMapMs = -1L
+    private var lastZoom = 0.0
+    private var looks = 0
+    private var finds = 0
+    private var mapSummary = ""
     private var beatIndex = 0
     private var restUntilMs = 0L
     private var pendingSinceMs: Long? = null
@@ -107,11 +116,20 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             }
             step.kind.needsImage -> observeImage(freshFrame, step, nowMs)
             step.kind.reads -> observeText(senses, step, nowMs)
+            step.kind == StepKind.FIND_POSITION -> observeMap(senses, nowMs)
             else -> null
         }
         if (decision != null) return decision
 
-        if (timedOut(step, nowMs)) return unmet(step, nowMs, "time limit reached")
+        if (timedOut(step, nowMs)) return when {
+            step.kind != StepKind.FIND_POSITION -> unmet(step, nowMs, "time limit reached")
+            mapRequest?.phase != MapPhase.LOCATE -> unmet(step, nowMs, "the map was not recognised")
+            finds * 2 > looks -> {
+                mapSummary = " · position found in $finds of $looks looks"
+                advance(nowMs)
+            }
+            else -> unmet(step, nowMs, "position found in only $finds of $looks looks")
+        }
         if (freshFrame == null) return RoutineDecision.Wait
         if (step.kind == StepKind.WALK_TO_ECHO) return steer(senses, step, nowMs)
         // Hold fire while the end condition is being confirmed, so attacks do not land on it.
@@ -283,6 +301,49 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         else unmet(step, nowMs, "$value is below ${step.number}")
     }
 
+    /** Learns the full map around the player, closes it, then follows the position until the time limit. */
+    private fun observeMap(senses: Senses, nowMs: Long): RoutineDecision? {
+        val request = mapRequest ?: MapRequest(
+            MapLocator(requireNotNull(program.layout).point(GameControl.MINIMAP)), MapPhase.REMEMBER_MINIMAP,
+        ).also { mapRequest = it }
+        val reading = senses.map
+        if (reading == null || reading.phase != request.phase || reading.capturedAtMs <= lastMapMs ||
+            reading.capturedAtMs <= evidenceAfterMs || nowMs - reading.capturedAtMs !in 0..MAX_TEXT_AGE_MS
+        ) return null
+        lastMapMs = reading.capturedAtMs
+        val point = reading.point
+        when (request.phase) {
+            MapPhase.REMEMBER_MINIMAP -> {
+                mapRequest = request.copy(phase = MapPhase.LEARN_MAP)
+                describe("opening the map")
+                return touch(GesturePresets.tap(program.layout!!.point(GameControl.MINIMAP)), nowMs)
+            }
+            MapPhase.LEARN_MAP -> {
+                // Two agreeing looks, so a map that is still sliding open is not learned.
+                matched = if (point == null) 0 else if (abs(reading.zoom - lastZoom) <= lastZoom * 0.03) matched + 1 else 1
+                lastZoom = reading.zoom
+                describe("comparing the map, match ${percent(reading.score)}")
+                if (matched < REQUIRED_READS) return null
+                matched = 0
+                mapRequest = request.copy(phase = MapPhase.LOCATE)
+                stepStartedMs = nowMs
+                pendingSinceMs = nowMs
+                describe("map recognised, closing it")
+                return RoutineDecision.Back
+            }
+            MapPhase.LOCATE -> {
+                looks++
+                if (point != null) finds++
+                describe(
+                    (if (point == null) "position unknown" else
+                        "at ${percent(point.x.toDouble())} across, ${percent(point.y.toDouble())} down") +
+                        ", match ${percent(reading.score)}, found $finds of $looks",
+                )
+                return null
+            }
+        }
+    }
+
     /** Turns towards the nearest dropped echo and walks until its prompt text is confirmed. */
     private fun steer(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision {
         val echoes = senses.echoes
@@ -340,7 +401,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         }
         ownTaps += 1
         val step = flow.steps[stepIndex]
-        if (step.kind == StepKind.WALK_TO_ECHO) evidenceAfterMs = nowMs // Look again after every move.
+        // Look again after every move.
+        if (step.kind == StepKind.WALK_TO_ECHO || step.kind == StepKind.FIND_POSITION) evidenceAfterMs = nowMs
         if (step.kind != StepKind.TAP_IMAGE && step.kind != StepKind.TAP_TEXT) return
         if (!step.waitUntilGone) {
             advance(nowMs)
@@ -373,6 +435,10 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         lastNumber = null
         tappedAt = null
         searchTurns = 0
+        mapRequest = null
+        lastZoom = 0.0
+        looks = 0
+        finds = 0
         beatIndex = 0
         restUntilMs = 0
         if (stepIndex >= flow.steps.size) {
@@ -380,7 +446,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             completedLoops += 1
             if (completedLoops >= flow.loops) {
                 return finish(
-                    "Finished $completedLoops loop${if (completedLoops == 1) "" else "s"}", FlowOutcome.COMPLETED,
+                    "Finished $completedLoops loop${if (completedLoops == 1) "" else "s"}$mapSummary",
+                    FlowOutcome.COMPLETED,
                 )
             }
         }

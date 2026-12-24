@@ -337,6 +337,15 @@ object FlowPresets {
                 textTap("Click to Connect", CONNECT, 60_000),
             ),
         ),
+        FlowPreset(
+            key = "map-position",
+            title = "Map position check",
+            description = "Start in the open world with a clear view of the minimap. " +
+                "The flow opens and closes the full map once, then follows your position on it for a minute while you walk.",
+            desktopTask = "FarmMapTask",
+            loops = 1,
+            steps = listOf(FlowStep(StepKind.FIND_POSITION, "Follow my position", timeoutMs = 60_000)),
+        ),
     )
 
     /** Reported as unfinished until the user replaces it, unlike an empty optional field. */

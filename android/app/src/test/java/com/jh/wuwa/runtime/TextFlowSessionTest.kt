@@ -1,13 +1,19 @@
 package com.jh.wuwa.runtime
 
+import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.os.SystemClock
 import android.view.accessibility.AccessibilityNodeInfo
 import com.jh.wuwa.IsolatedAndroidTest
+import com.jh.wuwa.core.ControlLayout
 import com.jh.wuwa.core.Flow
 import com.jh.wuwa.core.FlowProgram
 import com.jh.wuwa.core.FlowStep
+import com.jh.wuwa.core.GameControl
 import com.jh.wuwa.core.GrayFrame
+import com.jh.wuwa.core.MapPhase
+import com.jh.wuwa.core.MapReading
+import com.jh.wuwa.core.NormalizedPoint
 import com.jh.wuwa.core.NormalizedRect
 import com.jh.wuwa.core.OnTimeout
 import com.jh.wuwa.core.ScreenText
@@ -172,6 +178,34 @@ class TextFlowSessionTest : IsolatedAndroidTest() {
         assertEquals(1, dispatches(service).size)
         assertEquals(1, SessionController.snapshot.taps)
         assertEquals(SenseRequest.NONE, SessionController.wantedSenses)
+    }
+
+    @Test
+    fun aMapFlowTapsTheMinimapAndPressesBackOnlyOnceTheMapIsRecognised() {
+        val service = connectedWithCapture()
+        val gray = sampleFrame()
+        val middle = NormalizedPoint(0.5f, 0.5f)
+        val layout = ControlLayout(gray.width, gray.height, mapOf(GameControl.MINIMAP to NormalizedPoint(0.11f, 0.12f)))
+        val flow = Flow("map-flow", "Map flow", target, listOf(FlowStep(StepKind.FIND_POSITION, "Follow")))
+        SessionController.startRoutine(application, FlowProgram(flow, layout))
+        fun look() {
+            idle(120)
+            deliver()
+            SessionController.wantedSenses.map?.let {
+                val point = middle.takeIf { _ -> it.phase != MapPhase.REMEMBER_MINIMAP }
+                feed(Senses(map = MapReading(it.phase, point, 0.6, 2.7, SystemClock.elapsedRealtime())))
+            }
+        }
+        repeat(4) { look() }
+        assertEquals(1, dispatches(service).size)
+        acknowledgeLast(service)
+        assertEquals(emptyList<Int>(), shadowOf(service).globalActionsPerformed)
+
+        repeat(6) { look() }
+        assertEquals(listOf(AccessibilityService.GLOBAL_ACTION_BACK), shadowOf(service).globalActionsPerformed)
+        assertEquals(MapPhase.LOCATE, SessionController.wantedSenses.map?.phase)
+        assertTrue(SessionController.snapshot.status, "at 50% across" in SessionController.snapshot.status)
+        assertEquals("Only the minimap was tapped", 1, dispatches(service).size)
     }
 
     @Test

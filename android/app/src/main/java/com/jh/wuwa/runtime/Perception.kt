@@ -54,6 +54,7 @@ internal object Perception {
                 val started = SystemClock.elapsedRealtime()
                 val result = active.read(frame, request)
                 Log.i("JHWuwaPerception", "text=${request.text} echoes=${request.echoes} lines=${result.text?.items?.size} " +
+                    "map=${result.map} " +
                     "ms=${SystemClock.elapsedRealtime() - started}")
                 onResult(result)
             } catch (error: Exception) {
@@ -86,6 +87,7 @@ private class OnnxScreenReader(private val context: Context) : ScreenReader {
     override fun read(frame: ColorFrame, request: SenseRequest) = Senses(
         if (request.text) text.read(frame, request.area) else null,
         if (request.echoes) echoes.detect(frame) else null,
+        request.map?.let { it.locator.read(frame, it.phase) },
     )
 
     private fun load(asset: String): TensorModel {

@@ -1,5 +1,6 @@
 package com.jh.wuwa.runtime
 
+import android.accessibilityservice.AccessibilityService
 import android.app.KeyguardManager
 import android.content.Context
 import android.content.Intent
@@ -390,7 +391,7 @@ object SessionController {
     /** Recognition finishes long after capture, so results from before a focus change are dropped. */
     internal fun acceptSenses(result: Senses, permit: CapturePermit) = onMain {
         if (!captureActive || permit.focusEpoch != focusEpoch) return@onMain
-        senses = Senses(result.text ?: senses.text, result.echoes ?: senses.echoes)
+        senses = Senses(result.text ?: senses.text, result.echoes ?: senses.echoes, result.map ?: senses.map)
     }
 
     internal fun recognitionFailed(reason: String) = onMain {
@@ -476,6 +477,12 @@ object SessionController {
             is RoutineDecision.Finished -> finishRoutine(active, decision.reason)
             is RoutineDecision.Tap -> dispatch(active, GesturePresets.tap(decision.point), latest, now)
             is RoutineDecision.Perform -> dispatch(active, decision.plan, latest, now)
+            RoutineDecision.Back -> {
+                val pressed = access?.performGlobalAction(AccessibilityService.GLOBAL_ACTION_BACK) ?: false
+                active.acknowledgeTap(pressed, now)
+                record("routine_back", active.message)
+                if (active.finished) finishRoutine(active, active.message) else publish()
+            }
         }
     }
 

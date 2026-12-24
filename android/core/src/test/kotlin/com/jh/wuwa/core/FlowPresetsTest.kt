@@ -38,6 +38,7 @@ class FlowPresetsTest {
                 "domain", "tacet", "boss-echo", "nightmare-nest", "guidebook-travel", "fast-travel",
                 "daily", "battle-pass", "mail-claim", "auto-pick", "skip-dialogue", "auto-combat",
                 "merge-echo", "enhance-echo", "login", "daily-routine", "close-menus", "switch-account",
+                "map-position",
             ),
             keys,
         )

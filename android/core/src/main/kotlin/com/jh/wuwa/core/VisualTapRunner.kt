@@ -43,6 +43,8 @@ sealed interface RoutineDecision {
     data object Wait : RoutineDecision
     data class Tap(val point: NormalizedPoint) : RoutineDecision
     data class Perform(val plan: GesturePlan) : RoutineDecision
+    /** Presses Android's back button, which closes the game's full map. */
+    data object Back : RoutineDecision
     data class Finished(val reason: String) : RoutineDecision
 }
 

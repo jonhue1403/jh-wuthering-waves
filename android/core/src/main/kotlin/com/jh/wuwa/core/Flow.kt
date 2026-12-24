@@ -10,13 +10,19 @@ enum class StepKind(
     val needsNumber: Boolean = false,
     /** Whether [OnTimeout] applies; the remaining kinds always continue. */
     val canFail: Boolean = true,
+    /** Controls the step uses by itself, besides those in its rotation. */
+    val controls: Set<GameControl> = emptySet(),
 ) {
     TAP_TEXT("Tap text", needsText = true, reads = true),
     WAIT_TEXT("Wait for text", needsText = true, reads = true),
     REPEAT_UNTIL_TEXT("Repeat controls until text", needsRotation = true, needsText = true, reads = true),
     CHECK_NUMBER("Check a number", needsText = true, reads = true, needsNumber = true),
     COUNT_TEXT("Count matching texts", needsText = true, reads = true, needsNumber = true),
-    WALK_TO_ECHO("Walk to a dropped echo", needsText = true, reads = true),
+    WALK_TO_ECHO(
+        "Walk to a dropped echo", needsText = true, reads = true,
+        controls = setOf(GameControl.STICK_CENTER, GameControl.STICK_EDGE),
+    ),
+    FIND_POSITION("Find my position on the map", controls = setOf(GameControl.MINIMAP)),
     TAP_IMAGE("Tap when seen", needsImage = true),
     WAIT_IMAGE("Wait until seen", needsImage = true),
     REPEAT_UNTIL_IMAGE("Repeat controls until seen", needsImage = true, needsRotation = true),
@@ -130,8 +136,7 @@ data class Flow(
         }
         val rotation = if (!kind.needsRotation) null
         else runCatching { Rotation.parse(step.rotation) }.onFailure { add(it.message.orEmpty()) }.getOrNull()
-        val controls = if (kind == StepKind.WALK_TO_ECHO) setOf(GameControl.STICK_CENTER, GameControl.STICK_EDGE)
-        else rotation?.controls.orEmpty()
+        val controls = kind.controls + rotation?.controls.orEmpty()
         val missing = controls.filter { layout?.points?.containsKey(it) != true }
         if (missing.isNotEmpty()) add("set the position of ${missing.joinToString { it.title }}")
         else runCatching {
@@ -148,7 +153,7 @@ data class Flow(
     ): Set<Pair<Int, Int>> = steps.flatMapTo(mutableSetOf()) { step ->
         buildSet {
             if (step.kind.needsImage) step.image?.let { add(it.frameWidth to it.frameHeight) }
-            val usesLayout = step.kind == StepKind.WALK_TO_ECHO || (step.kind.needsRotation &&
+            val usesLayout = step.kind.controls.isNotEmpty() || (step.kind.needsRotation &&
                 runCatching { Rotation.parse(step.rotation).controls.isNotEmpty() }.getOrDefault(false))
             if (usesLayout && layout != null) add(layout.frameWidth to layout.frameHeight)
             val child = library[step.flowId].takeIf { step.kind == StepKind.RUN_FLOW }

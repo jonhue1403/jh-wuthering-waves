@@ -28,6 +28,9 @@ The phone shows only the two characters who are not fighting, and they move up o
 switch. Place *Team slot 1* and *Team slot 2* on the upper portrait and *Team slot 3* on the lower
 one; rotations that switch in the order 2, 3, 1 then reach everyone.
 
+*Minimap* belongs on the exact centre of the round map, where the yellow arrow is. Only the map step
+needs it.
+
 The app also remembers how each button looks while ready. Set the controls again if you
 move them in the game's settings, change your team's icons, or change phone.
 
@@ -57,6 +60,7 @@ and what it reads, which is the quickest way to see why a step is waiting.
 | Enhance and tune one echo | Enhance Echo | One button, your wanted stats |
 | Switch account, Log in | Multi Account | Icons, the account name |
 | Auto combat, Auto pick-up, Skip dialogue | Same names | Images |
+| Map position check | First part of Farm Map | The minimap |
 
 Domain and Tacet flows read your stamina before every claim and stop when it is too low or
 unreadable, so they never reach the offer to refill it.
@@ -78,6 +82,7 @@ after death, and combat that reacts to energy or forte gauges.
 | Check a number | Reads the number next to a text, such as `/240`, and continues only from a minimum |
 | Count matching texts | Continues when enough of the listed words are visible, such as echo stats |
 | Walk to a dropped echo | Looks around, turns and walks to an echo until the given prompt appears |
+| Find my position on the map | Opens the full map, learns its zoom, closes it, then follows your position on it until the time limit. It only looks: it does not walk or fight |
 | Tap when seen, Wait until seen, Repeat controls until seen | The same with a taught image |
 | Run controls once, Pause | |
 | Run another flow | Runs a saved flow as one step |
@@ -87,6 +92,13 @@ about confirming. Start with `*` to accept any line containing them.
 
 When something is not found in time the flow stops, unless the step is set to continue. It
 can then also skip the steps that depend on it. Nothing is ever tapped twice in one step.
+
+### Finding your position
+
+The step compares the minimap with one picture of the full map, so it knows your position only while
+you stay inside that picture. On screenshots from one phone, taken at five places in two areas, it was
+within 15 of 2,720 pixels each time and refused every wrong place. **The step itself has not run on a
+phone yet.** It is the first part of map farming; walking a path is not built.
 
 ## Rotations
 
