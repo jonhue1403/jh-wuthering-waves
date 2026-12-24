@@ -50,13 +50,7 @@ object RoutineStore {
             put("stableFrames", routine.stableFrames)
             put("tapX", routine.tap.x)
             put("tapY", routine.tap.y)
-            put("template", JSONObject().apply {
-                put("left", t.region.left); put("top", t.region.top)
-                put("right", t.region.right); put("bottom", t.region.bottom)
-                put("frameWidth", t.frameWidth); put("frameHeight", t.frameHeight)
-                put("sampleSize", t.sampleSize)
-                put("samples", Base64.getEncoder().encodeToString(t.samples))
-            })
+            put("template", encodeTemplate(t))
         }.toString()
     }
 
@@ -64,13 +58,7 @@ object RoutineStore {
         require(value.length <= 16_384) { "Calibration is too large" }
         val json = JSONObject(value)
         exactInt(json, "schema", 1, 1)
-        val t = json.getJSONObject("template")
-        val size = exactInt(t, "sampleSize", 8, 64)
-        val samples = Base64.getDecoder().decode(t.getString("samples"))
-        require(samples.size == size * size) { "Incomplete calibration" }
-        val template = VisualTemplate(
-            NormalizedRect(unit(t, "left"), unit(t, "top"), unit(t, "right"), unit(t, "bottom")),
-            exactInt(t, "frameWidth", 1, 8192), exactInt(t, "frameHeight", 1, 8192), samples, size)
+        val template = decodeTemplate(json.getJSONObject("template"))
         return TapRoutine(json.getString("name"), json.getString("targetPackage"), template,
             NormalizedPoint(unit(json, "tapX"), unit(json, "tapY")),
             exactInt(json, "maxTaps", 1, 50), exactInt(json, "timeoutMs", 1000, 300_000).toLong(),
@@ -78,7 +66,24 @@ object RoutineStore {
             json.getDouble("matchThreshold"), exactInt(json, "stableFrames", 2, 10))
     }
 
-    private fun exactInt(json: JSONObject, key: String, minimum: Int, maximum: Int): Int {
+    internal fun encodeTemplate(t: VisualTemplate) = JSONObject().apply {
+        put("left", t.region.left); put("top", t.region.top)
+        put("right", t.region.right); put("bottom", t.region.bottom)
+        put("frameWidth", t.frameWidth); put("frameHeight", t.frameHeight)
+        put("sampleSize", t.sampleSize)
+        put("samples", Base64.getEncoder().encodeToString(t.samples))
+    }
+
+    internal fun decodeTemplate(t: JSONObject): VisualTemplate {
+        val size = exactInt(t, "sampleSize", 8, 64)
+        val samples = Base64.getDecoder().decode(t.getString("samples"))
+        require(samples.size == size * size) { "Incomplete calibration" }
+        return VisualTemplate(
+            NormalizedRect(unit(t, "left"), unit(t, "top"), unit(t, "right"), unit(t, "bottom")),
+            exactInt(t, "frameWidth", 1, 8192), exactInt(t, "frameHeight", 1, 8192), samples, size)
+    }
+
+    internal fun exactInt(json: JSONObject, key: String, minimum: Int, maximum: Int): Int {
         val raw = json.get(key)
         require(raw is Number) { "$key must be an integer" }
         val number = raw.toDouble()
@@ -88,7 +93,7 @@ object RoutineStore {
         return number.toInt()
     }
 
-    private fun unit(json: JSONObject, key: String): Float {
+    internal fun unit(json: JSONObject, key: String): Float {
         val raw = json.get(key)
         require(raw is Number) { "$key must be a number" }
         val value = raw.toDouble()

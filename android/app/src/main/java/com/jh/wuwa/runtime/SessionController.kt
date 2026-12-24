@@ -8,12 +8,12 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import com.jh.wuwa.core.AutomationProgram
+import com.jh.wuwa.core.AutomationRunner
 import com.jh.wuwa.core.GesturePlan
 import com.jh.wuwa.core.GesturePresets
 import com.jh.wuwa.core.GrayFrame
 import com.jh.wuwa.core.RoutineDecision
-import com.jh.wuwa.core.TapRoutine
-import com.jh.wuwa.core.VisualTapRunner
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
@@ -70,9 +70,9 @@ object SessionController {
     private var status = "Enable accessibility, then start screen capture."
     private var frameCount = 0L
     private var taps = 0
-    private var pending: TapRoutine? = null
+    private var pending: AutomationProgram? = null
     private var pendingDeadline = 0L
-    private var runner: VisualTapRunner? = null
+    private var runner: AutomationRunner? = null
     private var generation = 0L
     private var tickScheduled = false
     private var manualGesture = false
@@ -117,7 +117,7 @@ object SessionController {
             labActive = active
             invalidateFocus()
         }
-        if (!active && (runner?.routine?.targetPackage == appPackage || pending?.targetPackage == appPackage)) {
+        if (!active && (runner?.program?.targetPackage == appPackage || pending?.targetPackage == appPackage)) {
             stopRoutine("Touch lab left the foreground.")
         }
         if (!active && manualGesture) stopRoutine("Touch lab left the foreground.")
@@ -125,7 +125,7 @@ object SessionController {
         publish()
     }
 
-    fun startRoutine(context: Context, routine: TapRoutine) = onMain {
+    fun startRoutine(context: Context, routine: AutomationProgram) = onMain {
         appContext = context.applicationContext
         appPackage = context.packageName
         stopRoutine("Previous routine replaced.")
@@ -227,7 +227,7 @@ object SessionController {
         return JSONObject().apply {
             put("schemaVersion", 1)
             put("app", "JH Wuwa Mobile")
-            put("version", "0.1.0-prototype")
+            put("version", "0.2.0-prototype")
             put("evidenceScope", "Runtime diagnostics; not proof of successful gameplay")
             put("device", JSONObject().apply {
                 put("manufacturer", Build.MANUFACTURER)
@@ -282,7 +282,7 @@ object SessionController {
     internal fun foregroundChanged(packageName: String?) = onMain {
         updateForeground(packageName)
         val activeRunner = runner
-        if (activeRunner != null && !isRoutineTargetActive(activeRunner.routine.targetPackage)) {
+        if (activeRunner != null && !isRoutineTargetActive(activeRunner.program.targetPackage)) {
             stopRoutine("The target app left the foreground. Start again to resume.")
         }
         if (manualGesture && !isAllowedPackage(packageName)) {
@@ -420,24 +420,24 @@ object SessionController {
             if (!isRoutineTargetActive(armed.targetPackage) || candidate == null ||
                 candidate.sourcePackage != armed.targetPackage || !fresh(candidate)
             ) return
-            if (candidate.gray.width != armed.template.frameWidth ||
-                candidate.gray.height != armed.template.frameHeight
+            if (candidate.gray.width != armed.frameWidth ||
+                candidate.gray.height != armed.frameHeight
             ) {
                 stopRoutine("Capture dimensions changed. Create a new calibration.")
                 return
             }
-            runner = VisualTapRunner(armed, now)
+            runner = armed.start(now)
             pending = null
             status = "Running ${armed.name}."
             record("routine_started", armed.name)
         }
         val active = runner ?: return
-        if (!isRoutineTargetActive(active.routine.targetPackage)) {
+        if (!isRoutineTargetActive(active.program.targetPackage)) {
             stopRoutine("The target app left the foreground. Start again to resume.")
             return
         }
         val latest = frame
-        if (latest == null || latest.sourcePackage != active.routine.targetPackage ||
+        if (latest == null || latest.sourcePackage != active.program.targetPackage ||
             now - latest.gray.capturedAtMs > FRAME_STALL_TIMEOUT_MS
         ) {
             stopRoutine("Target capture stalled. Restart capture before continuing.")
@@ -450,27 +450,30 @@ object SessionController {
                 publish()
             }
             is RoutineDecision.Finished -> finishRoutine(active, decision.reason)
-            is RoutineDecision.Tap -> {
-                val token = generation
-                val accepted = access?.dispatchPlan(
-                    GesturePresets.tap(decision.point), active.routine.targetPackage, latest,
-                ) { success ->
-                    if (token != generation || runner !== active) return@dispatchPlan
-                    active.acknowledgeTap(success, SystemClock.elapsedRealtime())
-                    taps = active.completedTaps
-                    record(if (success) "routine_gesture_completed" else "routine_gesture_cancelled", "Action $taps")
-                    status = active.message
-                    if (active.finished) finishRoutine(active, active.message) else publish()
-                } ?: false
-                if (!accepted && token == generation && runner === active) {
-                    active.acknowledgeTap(false, now)
-                    finishRoutine(active, access?.lastDispatchFailure ?: "Accessibility unavailable.")
-                }
-            }
+            is RoutineDecision.Tap -> dispatch(active, GesturePresets.tap(decision.point), latest, now)
+            is RoutineDecision.Perform -> dispatch(active, decision.plan, latest, now)
         }
     }
 
-    private fun finishRoutine(active: VisualTapRunner, reason: String) {
+    private fun dispatch(active: AutomationRunner, plan: GesturePlan, latest: CapturedFrame, now: Long) {
+        val token = generation
+        val accepted = access?.dispatchPlan(plan, active.program.targetPackage, latest) { success ->
+            if (token != generation || runner !== active) return@dispatchPlan
+            active.acknowledgeTap(success, SystemClock.elapsedRealtime())
+            taps = active.completedTaps
+            // Rotations send thousands of touches; keep the bounded log for what matters.
+            if (!success) record("routine_gesture_cancelled", active.message)
+            else if (taps <= 20 || taps % 100 == 0) record("routine_gesture_completed", "Action $taps · ${active.message}")
+            status = active.message
+            if (active.finished) finishRoutine(active, active.message) else publish()
+        } ?: false
+        if (!accepted && token == generation && runner === active) {
+            active.acknowledgeTap(false, now)
+            finishRoutine(active, access?.lastDispatchFailure ?: "Accessibility unavailable.")
+        }
+    }
+
+    private fun finishRoutine(active: AutomationRunner, reason: String) {
         if (runner !== active) return
         taps = active.completedTaps
         runner = null

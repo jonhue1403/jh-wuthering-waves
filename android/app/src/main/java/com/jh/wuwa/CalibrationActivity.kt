@@ -2,6 +2,7 @@ package com.jh.wuwa
 
 import android.app.Activity
 import android.content.Context
+import android.content.Intent
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -97,6 +98,13 @@ class CalibrationActivity : Activity() {
     companion object {
         var pendingFrame: CapturedFrame? = null
         private const val SELECTION_ID = 4101
+        const val EXTRA_FLOW_ID = "flow_id"
+        const val EXTRA_STEP_INDEX = "step_index"
+
+        /** Calibrates the image of one flow step instead of the single saved routine. */
+        fun stepIntent(context: Context, flowId: String, stepIndex: Int): Intent =
+            Intent(context, CalibrationActivity::class.java)
+                .putExtra(EXTRA_FLOW_ID, flowId).putExtra(EXTRA_STEP_INDEX, stepIndex)
     }
 }
 

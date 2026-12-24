@@ -17,6 +17,9 @@
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
         <activity android:name=".CalibrationActivity" android:exported="false" />
+        <activity android:name=".FlowsActivity" android:exported="false" />
+        <activity android:name=".FlowEditActivity" android:exported="false" />
+        <activity android:name=".ControlsActivity" android:exported="false" />
         <activity android:name=".TouchLabActivity" android:exported="false" />
         <activity android:name=".MainActivity" android:exported="true">
             <intent-filter>

@@ -22,6 +22,8 @@ data class GesturePlan(val strokes: List<TouchStroke>) {
 }
 
 object GesturePresets {
+    const val MAX_BURST = 4
+
     fun tap(point: NormalizedPoint): GesturePlan =
         GesturePlan(listOf(TouchStroke(listOf(point), startMs = 0, durationMs = 80)))
 
@@ -41,4 +43,27 @@ object GesturePresets {
             TouchStroke(listOf(attack), startMs = 250, durationMs = 80),
         ),
     )
+
+    /** Several quick presses in one gesture, faster than one dispatch per press. */
+    fun burst(point: NormalizedPoint, times: Int): GesturePlan {
+        require(times in 1..MAX_BURST) { "A burst must contain between 1 and $MAX_BURST presses" }
+        return GesturePlan(List(times) { TouchStroke(listOf(point), startMs = it * 170L, durationMs = 70) })
+    }
+
+    fun hold(point: NormalizedPoint, durationMs: Long): GesturePlan =
+        GesturePlan(listOf(TouchStroke(listOf(point), 0, durationMs)))
+
+    /**
+     * Android moves a stroke along its path at a constant speed, so a plain drag
+     * would only reach full tilt at the end. Retracing the outer part of the path
+     * reaches the edge early and keeps the stick tilted for the rest of the stroke.
+     */
+    fun holdStick(center: NormalizedPoint, edge: NormalizedPoint, durationMs: Long): GesturePlan {
+        val nearEdge = NormalizedPoint(
+            center.x + (edge.x - center.x) * 0.8f,
+            center.y + (edge.y - center.y) * 0.8f,
+        )
+        val sway = List(20) { if (it % 2 == 0) nearEdge else edge }
+        return GesturePlan(listOf(TouchStroke(listOf(center, edge) + sway, 0, durationMs)))
+    }
 }

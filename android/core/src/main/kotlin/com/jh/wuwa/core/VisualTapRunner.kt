@@ -1,8 +1,8 @@
 package com.jh.wuwa.core
 
 data class TapRoutine(
-    val name: String,
-    val targetPackage: String,
+    override val name: String,
+    override val targetPackage: String,
     val template: VisualTemplate,
     val tap: NormalizedPoint = template.region.center,
     val maxTaps: Int = 1,
@@ -10,14 +10,14 @@ data class TapRoutine(
     val cooldownMs: Long = 1500,
     val matchThreshold: Double = 0.97,
     val stableFrames: Int = 3,
-) {
+) : AutomationProgram {
+    override val frameWidth: Int get() = template.frameWidth
+    override val frameHeight: Int get() = template.frameHeight
+
+    override fun start(nowMs: Long): AutomationRunner = VisualTapRunner(this, nowMs)
+
     init {
-        require(name.isNotBlank() && name.length <= 120 && name.none { it.isISOControl() }) {
-            "Provide a short, non-empty routine name"
-        }
-        require(targetPackage.length <= 255 && PACKAGE.matches(targetPackage)) {
-            "Provide a valid Android application package"
-        }
+        requireProgramIdentity(name, targetPackage)
         require(maxTaps in 1..50) { "A routine must allow between 1 and 50 taps" }
         require(timeoutMs in 1000L..300_000L) { "Routine timeout must be between 1 and 300 seconds" }
         require(cooldownMs in 250L..60_000L) { "Tap cooldown must be between 250 ms and 60 seconds" }
@@ -26,15 +26,23 @@ data class TapRoutine(
         }
         require(stableFrames in 2..10) { "Require between 2 and 10 stable frames" }
     }
+}
 
-    private companion object {
-        val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+private val PACKAGE = Regex("[A-Za-z][A-Za-z0-9_]*(\\.[A-Za-z][A-Za-z0-9_]*)+")
+
+internal fun requireProgramIdentity(name: String, targetPackage: String) {
+    require(name.isNotBlank() && name.length <= 120 && name.none { it.isISOControl() }) {
+        "Provide a short, non-empty routine name"
+    }
+    require(targetPackage.length <= 255 && PACKAGE.matches(targetPackage)) {
+        "Provide a valid Android application package"
     }
 }
 
 sealed interface RoutineDecision {
     data object Wait : RoutineDecision
     data class Tap(val point: NormalizedPoint) : RoutineDecision
+    data class Perform(val plan: GesturePlan) : RoutineDecision
     data class Finished(val reason: String) : RoutineDecision
 }
 
@@ -42,17 +50,19 @@ sealed interface RoutineDecision {
  * One bounded observe/act/acknowledge cycle. A dispatched touch is not evidence
  * that a game reward was collected; completedTaps counts successful touch callbacks.
  */
-class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) {
+class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) : AutomationRunner {
+    override val program: AutomationProgram get() = routine
+
     @Volatile
-    var completedTaps: Int = 0
+    override var completedTaps: Int = 0
         private set
 
     @Volatile
-    var message: String = "Waiting for a stable target"
+    override var message: String = "Waiting for a stable target"
         private set
 
     @Volatile
-    var finished: Boolean = false
+    override var finished: Boolean = false
         private set
 
     // Freeze template pixels so a UI or persistence buffer cannot alter a running routine.
@@ -69,7 +79,7 @@ class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) {
     }
 
     @Synchronized
-    fun update(
+    override fun update(
         frame: GrayFrame?,
         nowMs: Long,
         targetActive: Boolean,
@@ -142,7 +152,7 @@ class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) {
     }
 
     @Synchronized
-    fun acknowledgeTap(success: Boolean, nowMs: Long) {
+    override fun acknowledgeTap(success: Boolean, nowMs: Long) {
         val dispatchedAt = pendingSinceMs ?: return
         if (finished) return
         if (nowMs < dispatchedAt || nowMs - dispatchedAt >= GESTURE_ACK_TIMEOUT_MS) {
@@ -171,7 +181,7 @@ class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) {
     }
 
     @Synchronized
-    fun cancel(reason: String) {
+    override fun cancel(reason: String) {
         if (!finished) finish(reason.ifBlank { "Stopped by user" })
     }
 
@@ -181,10 +191,8 @@ class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) {
         message = reason
         return RoutineDecision.Finished(reason)
     }
-
-    private companion object {
-        const val MAX_FRAME_AGE_MS = 1000L
-        const val GESTURE_ACK_TIMEOUT_MS = 2000L
-        const val ABSENT_FRAMES_REQUIRED = 2
-    }
 }
+
+internal const val MAX_FRAME_AGE_MS = 1000L
+internal const val GESTURE_ACK_TIMEOUT_MS = 2000L
+internal const val ABSENT_FRAMES_REQUIRED = 2
