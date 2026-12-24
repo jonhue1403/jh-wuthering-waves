@@ -128,14 +128,14 @@ class TextStepRunnerTest {
     }
 
     @Test
-    fun readsStaleByMoreThanThreeSecondsAreIgnoredAndExactlyThreeSecondsCount() {
-        val r = runner(step(StepKind.TAP_TEXT), tail)
-        assertEquals(RoutineDecision.Wait, r.tick(3_100, read(3_100, claim(), captured = 99)))
-        assertEquals(RoutineDecision.Wait, r.tick(3_200, read(3_200, claim(), captured = 199)))
+    fun readsStaleByMoreThanFiveSecondsAreIgnoredAndExactlyFiveSecondsCount() {
+        val r = runner(step(StepKind.TAP_TEXT, timeoutMs = 30_000), tail)
+        assertEquals(RoutineDecision.Wait, r.tick(5_100, read(5_100, claim(), captured = 99)))
+        assertEquals(RoutineDecision.Wait, r.tick(5_200, read(5_200, claim(), captured = 199)))
         assertEquals(0, r.completedTaps)
-        // Exactly 3 s old is still fresh enough.
-        assertEquals(RoutineDecision.Wait, r.tick(3_300, read(3_300, claim(), captured = 300)))
-        assertTrue(r.tick(3_400, read(3_400, claim(), captured = 400)) is RoutineDecision.Tap)
+        // Exactly 5 s old is still fresh enough.
+        assertEquals(RoutineDecision.Wait, r.tick(5_300, read(5_300, claim(), captured = 300)))
+        assertTrue(r.tick(5_400, read(5_400, claim(), captured = 400)) is RoutineDecision.Tap)
     }
 
     @Test
@@ -366,6 +366,16 @@ class TextStepRunnerTest {
         r.drive(100, 6_000) { now -> if (now % 2_500L == 0L && now > 0) read(now, claim()) else null }
         assertTrue(r.finished)
         assertEquals("Finished 1 loop", r.message)
+    }
+
+    /** Measured on a real phone: a page with 34 lines takes up to 3.4 seconds to read while the game runs. */
+    @Test
+    fun aBusyPageThatTakesOverThreeSecondsToReadIsStillTapped() {
+        val r = runner(step(StepKind.TAP_TEXT, timeoutMs = 3_000, onTimeout = OnTimeout.SKIP), tail)
+        val decisions = r.drive(0, 9_000) { now ->
+            if (now < 3_500) null else ((now - 100) / 3_400 - 1).let { read(now, claim(), captured = 100 + it * 3_400) }
+        }
+        assertEquals(1, decisions.count { it is RoutineDecision.Tap })
     }
 
     /** Measured on a real phone: one read takes about 1.5 seconds while the game runs. */

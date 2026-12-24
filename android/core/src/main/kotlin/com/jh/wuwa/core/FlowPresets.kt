@@ -57,7 +57,7 @@ object FlowPresets {
     private const val FAST_TRAVEL = "Travel|快速旅行|前往|Proceed"
     private const val NEST_ROWS = "*Defeated: 0/|0/24|0/36|0/48|0/41"
     private const val CLAIM_ALL = "Claim All|Collect All|全部领取|全部領取|一键领取|一鍵領取"
-    private const val CONNECT = "Click to Connect|点击连接|點擊連接|點擊連線|点击联线|点击联接"
+    private const val CONNECT = "Click to Connect|Tap to land in Solaris-3|点击连接|點擊連接|點擊連線|点击联线|点击联接"
     private const val START_GAME = "Start Game|开始游戏|进入游戏"
     private const val BATTLE_PASS = "Pioneer Podcast|先约电台|先約電台|先駆ラジオ"
     /** The phone's menu breaks this name over two lines. */
@@ -69,10 +69,12 @@ object FlowPresets {
     private const val WANTED_STATS = "暴击|暴击伤害|暴擊|暴擊傷害|Crit. Rate|Crit. DMG"
 
     // Only coarse regions: the phone interface does not place things where the PC one does.
+    // Every line of text costs a phone 50 to 90 ms, so busy pages need one.
     private val TOP = NormalizedRect(0f, 0f, 1f, 0.5f)
     private val BOTTOM = NormalizedRect(0f, 0.5f, 1f, 1f)
     /** Right of the Guidebook's category menu, whose entries sit at the height of the rows. */
     private val GUIDEBOOK_LIST = NormalizedRect(0.34f, 0f, 1f, 1f)
+    private val RIGHT = NormalizedRect(0.5f, 0f, 1f, 1f)
     private val LEFT = NormalizedRect(0f, 0f, 0.5f, 1f)
     private val BOTTOM_RIGHT = NormalizedRect(0.5f, 0.5f, 1f, 1f)
 
@@ -172,8 +174,8 @@ object FlowPresets {
             loops = 1,
             steps = listOf(
                 tapImage("Guidebook icon", 10_000),
-                tapImage("Activity tab in the Guidebook", 10_000).copy(waitUntilGone = false),
-                textOptional("Claim daily reward", CLAIM),
+                tapImage("Activity tab in the Guidebook", 20_000).copy(waitUntilGone = false),
+                textOptional("Claim daily reward", CLAIM, area = RIGHT),
                 textOptional("Close reward popup", CONTINUE),
             ),
         ),
@@ -186,8 +188,8 @@ object FlowPresets {
             loops = 1,
             steps = listOf(
                 tapImage("Menu icon (top right)", 10_000),
-                textTap("Pioneer Podcast entry", BATTLE_PASS_ENTRY, 10_000),
-                textWait("Battle pass page (must show)", BATTLE_PASS, 10_000),
+                textTap("Pioneer Podcast entry", BATTLE_PASS_ENTRY, 10_000, area = TOP),
+                textWait("Battle pass page (must show)", BATTLE_PASS, 10_000, area = TOP),
                 textOptional("Claim reward", CLAIM),
                 textOptional("Close reward popup", CONTINUE),
             ),
@@ -202,8 +204,8 @@ object FlowPresets {
             steps = listOf(
                 tapImage("Menu icon (top right)", 10_000),
                 tapImage("Mail envelope icon (bottom of the menu)", 10_000),
-                textWait("Claim All button (must show)", CLAIM_ALL, 10_000),
-                textTap("Claim All", CLAIM_ALL, 10_000),
+                textWait("Claim All button (must show)", CLAIM_ALL, 10_000, area = BOTTOM),
+                textTap("Claim All", CLAIM_ALL, 10_000, area = BOTTOM),
                 textOptional("Close reward popup", CONTINUE),
             ),
         ),

@@ -4,9 +4,9 @@ Automations run on the phone alone. A flow is a list of steps that repeats for a
 number of loops. The app reads the screen with the same text recognition models as the
 desktop version, without any internet permission.
 
-**No flow has been run in the real mobile game yet.** Wording and positions of the map, Guidebook,
-menu, mail and battle pass were checked against game version 4.0 in English on one phone, where
-reading the whole screen took about 1.3 to 1.5 seconds. Start with one loop and watch what happens. Kuro Games can ban
+**Only Fast travel and Daily rewards have been run in the real mobile game**, on one phone with
+game version 4.0 in English. The other flows have not. Reading a whole screen takes that phone 1.3
+to 3.5 seconds, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
 
 The phone needs Android 8 or newer and a 64-bit ARM processor. The APK is about 95 MB
@@ -18,7 +18,8 @@ because the recognition models are inside.
    **Start screen capture** and choose **Entire screen**. The app stays in landscape like the game.
 2. Open the game with your battle controls visible **and every skill ready**, then return
    to the app by tapping its notification. The home and recent-apps screens turn the display
-   to portrait on some phones, which ends the capture.
+   to portrait on some phones, which ends the capture. Be quick: some
+   phones close the game after about 20 seconds in the background.
 3. **Open flows → Set game controls**: pick a control, tap where it is on the image.
    *Joystick pushed fully up* is where your thumb is at full forward tilt.
 

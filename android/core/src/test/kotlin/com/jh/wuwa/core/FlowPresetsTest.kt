@@ -216,6 +216,12 @@ class FlowPresetsTest {
         assertEquals("the menu is not the page", null, target(pass.first { it.kind == StepKind.WAIT_TEXT }, menu))
         val beacon = listOf(line(0.828f, 0.055f, "Resonance Beacon"), line(0.838f, 0.922f, "Fast Travel"))
         assertEquals(beacon[1], target(presetOf("fast-travel").steps.first(), beacon))
+        val activity = listOf(line(0.347f, 0.228f, "Clear Nightmare Nest or Tacet Discord Nest 1 time"), line(0.877f, 0.244f, "Claim"))
+        assertEquals(activity[1], target(presetOf("daily").steps.first { it.label == "Claim daily reward" }, activity))
+        val mail = listOf(line(0.141f, 0.911f, "Claim All"), line(0.299f, 0.910f, "Delete Read Mails"), line(0.874f, 0.908f, "Claim"))
+        assertEquals(mail[0], target(presetOf("mail-claim").steps.first { it.label == "Claim All" }, mail))
+        val title = line(0.502f, 0.926f, "Tap to land in Solaris-3")
+        assertEquals(title, target(presetOf("login").steps.first(), listOf(line(0.929f, 0.551f, "Account"), title)))
         val restart = line(0.635f, 0.82f, "Restart")
         assertEquals(restart, target(presetOf("domain").steps.first { it.label == "Rechallenge" }, listOf(restart)))
     }

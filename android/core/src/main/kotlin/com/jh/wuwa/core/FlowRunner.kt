@@ -410,7 +410,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         const val REQUIRED_READS = 2
         const val DISAPPEAR_MARGIN = 0.10
         const val READY_THRESHOLD = 0.85
-        const val MAX_TEXT_AGE_MS = 3_000L
+        const val MAX_TEXT_AGE_MS = 5_000L
         const val READ_GRACE_MS = 10_000L
         const val MODEL_LOAD_GRACE_MS = 30_000L
         const val NEAR = 0.04f
