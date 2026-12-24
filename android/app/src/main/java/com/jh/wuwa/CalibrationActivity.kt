@@ -16,6 +16,7 @@ import android.widget.LinearLayout
 import android.widget.ScrollView
 import android.widget.Toast
 import com.jh.wuwa.core.NormalizedRect
+import com.jh.wuwa.core.StepKind
 import com.jh.wuwa.core.TapRoutine
 import com.jh.wuwa.core.TemplateMatcher
 import com.jh.wuwa.runtime.CapturedFrame
@@ -33,9 +34,26 @@ class CalibrationActivity : Activity() {
             setBackgroundColor(Ui.background)
             if (wide) orientation = LinearLayout.HORIZONTAL
         }
+        val stepFlowId = intent.getStringExtra(EXTRA_FLOW_ID)
+        val stepIndex = intent.getIntExtra(EXTRA_STEP_INDEX, -1)
+        val step = stepFlowId?.let { FlowStore.flow(this, it) }?.steps?.getOrNull(stepIndex)
+        if (stepFlowId != null && step == null) {
+            Toast.makeText(this, "That step no longer exists. Nothing was saved.", Toast.LENGTH_LONG).show()
+            finish(); return
+        }
         val information = Ui.column(this)
-        information.addView(Ui.label(this, "Teach one visual action", 24f, bold = true))
-        information.addView(Ui.label(this, "Drag a box around a distinctive button. The tap will land in its centre. Include text or an icon, not an empty colour patch.", 14f, Ui.muted))
+        if (step == null) {
+            information.addView(Ui.label(this, "Teach one visual action", 24f, bold = true))
+            information.addView(Ui.label(this, "Drag a box around a distinctive button. The tap will land in its centre. Include text or an icon, not an empty colour patch.", 14f, Ui.muted))
+        } else {
+            information.addView(Ui.label(this, "Teach step: ${step.label}", 24f, bold = true))
+            val help = if (step.kind == StepKind.TAP_IMAGE) {
+                "Drag a box around a distinctive button. The centre of the box is what gets tapped. Include text or an icon, not an empty colour patch."
+            } else {
+                "Drag a box around the image this step should recognise. Include text or an icon, not an empty colour patch."
+            }
+            information.addView(Ui.label(this, help, 14f, Ui.muted))
+        }
         val selection = SelectionView(this, frame.bitmap)
         if (savedInstanceState?.containsKey("left") == true) {
             selection.selection = runCatching {
@@ -52,12 +70,14 @@ class CalibrationActivity : Activity() {
             filters = arrayOf(android.text.InputFilter.LengthFilter(64))
         }
         actions.addView(name)
+        if (step != null) name.visibility = View.GONE
         actions.addView(Ui.button(this, "Save calibration", true) {
             val region = selection.selection
             if (region == null) {
                 Toast.makeText(this, "Drag a box on the image first", Toast.LENGTH_LONG).show()
                 return@button
             }
+            if (stepFlowId != null) return@button saveStep(stepFlowId, stepIndex, frame, region)
             runCatching {
                 val template = TemplateMatcher.capture(frame.gray, region)
                 val routine = TapRoutine(name.text.toString().trim().ifEmpty { "Menu button" }, frame.sourcePackage, template)
@@ -81,6 +101,34 @@ class CalibrationActivity : Activity() {
         setContentView(container)
         Ui.insetRoot(this, container)
     }
+
+    /** Writes the box into one step of a flow, leaving every other step and setting untouched. */
+    private fun saveStep(flowId: String, stepIndex: Int, frame: CapturedFrame, region: NormalizedRect) {
+        val flow = FlowStore.flow(this, flowId)
+        if (flow == null) { fail("That flow no longer exists. Nothing was saved."); return }
+        val step = flow.steps.getOrNull(stepIndex)
+        if (step == null) { fail("That step no longer exists. Nothing was saved."); return }
+        if (frame.sourcePackage != flow.targetPackage) {
+            fail("This capture is from a different game than the flow. Nothing was saved.")
+            return
+        }
+        runCatching {
+            val template = TemplateMatcher.capture(frame.gray, region)
+            val steps = flow.steps.toMutableList().apply { this[stepIndex] = step.copy(image = template) }
+            // "Walk until the prompt is seen, then tap it" needs the same image twice; ask only once.
+            val next = steps.getOrNull(stepIndex + 1)
+            val shared = step.kind == StepKind.REPEAT_UNTIL_IMAGE && next?.kind == StepKind.TAP_IMAGE &&
+                next.image == null
+            if (shared) steps[stepIndex + 1] = requireNotNull(next).copy(image = template)
+            FlowStore.save(this, flow.copy(steps = steps))
+            if (shared) "Image saved here and for the tap in step ${stepIndex + 2}" else "Step image saved"
+        }.onSuccess {
+            Toast.makeText(this, it, Toast.LENGTH_LONG).show()
+            finish()
+        }.onFailure { fail(it.message ?: "Choose a more distinctive region") }
+    }
+
+    private fun fail(message: String) = Toast.makeText(this, message, Toast.LENGTH_LONG).show()
 
     override fun onSaveInstanceState(outState: Bundle) {
         findViewById<SelectionView>(SELECTION_ID)?.selection?.let {

@@ -58,6 +58,12 @@ object Ui {
         setOnClickListener { action() }
     }
 
+    fun row(context: Context, vararg buttons: Button) = LinearLayout(context).apply {
+        orientation = LinearLayout.HORIZONTAL
+        buttons.forEach { addView(it, LinearLayout.LayoutParams(0, -2, 1f)) }
+        layoutParams = LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(context, 8) }
+    }
+
     fun gap(parent: LinearLayout, height: Int = 10) {
         parent.addView(View(parent.context), LinearLayout.LayoutParams(1, dp(parent.context, height)))
     }

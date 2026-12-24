@@ -91,6 +91,12 @@ class MainActivity : Activity() {
         learn.addView(Ui.label(this, "Repeats only after the learned image disappears and returns. Stops after 60 seconds or if you leave the game.", 13f, Ui.muted))
         page.addView(learn)
 
+        val automations = Ui.panel(this)
+        automations.addView(Ui.label(this, "04 · Automations", 19f, bold = true))
+        automations.addView(Ui.label(this, "Build flows from images and control positions you teach. Each flow runs only the steps you set up.", 14f, Ui.muted))
+        automations.addView(Ui.button(this, "Open flows") { startActivity(Intent(this, FlowsActivity::class.java)) })
+        page.addView(automations)
+
         val lab = Ui.panel(this)
         lab.addView(Ui.label(this, "Check your device first", 19f, bold = true))
         lab.addView(Ui.label(this, "The touch lab checks taps, swipes, two fingers and image-triggered actions without changing anything in your game.", 14f, Ui.muted))
@@ -118,7 +124,7 @@ class MainActivity : Activity() {
             }.onFailure { showError(it.message ?: "Invalid package") }
         })
         page.addView(advanced)
-        page.addView(Ui.label(this, "0.1 · Feasibility prototype\nDaily farming and character combat are not verified in this release. Keep the phone unlocked and the game visible.", 13f, Ui.warning))
+        page.addView(Ui.label(this, "0.2 · Prototype\nFlows only do what you set up. No game result is verified in this release. Keep the phone unlocked and the game visible.", 13f, Ui.warning))
         Ui.gap(page, 20)
         setContentView(scroll)
         Ui.insetRoot(this, scroll)

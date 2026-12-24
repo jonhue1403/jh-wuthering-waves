@@ -143,6 +143,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         if (step.kind != StepKind.TAP_IMAGE) return
         if (step.waitUntilGone) {
             awaitingDisappearance = true
+            // A button found just before the limit still gets full time to react.
+            stepStartedMs = nowMs
             evidenceAfterMs = nowMs
             matchedFrames = 0
             absentFrames = 0

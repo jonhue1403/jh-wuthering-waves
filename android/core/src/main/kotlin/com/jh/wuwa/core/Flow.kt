@@ -72,7 +72,7 @@ data class Flow(
         val sizes = images.map { it.frameWidth to it.frameHeight }.toMutableSet()
         if (layout != null && steps.any { it.kind.needsRotation }) sizes += layout.frameWidth to layout.frameHeight
         if (sizes.size > 1) add("Images and controls come from different screen sizes; capture them again")
-        if (sizes.isEmpty() && steps.isNotEmpty()) add("Add a step that uses an image or the game controls")
+        if (steps.isNotEmpty() && steps.none { it.kind.needsImage || it.kind.needsRotation }) add("Add a step that uses an image or the game controls")
     }
 
     companion object { const val MAX_STEPS = 40 }

@@ -1,11 +1,14 @@
 # JH WuWa Mobile
 
-An **Android feasibility prototype** that runs screen capture, local image
+An **Android prototype** that runs screen capture, local image
 matching and bounded touch actions on the phone. No running PC, root, API key or
 cloud service is needed during a session.
 
-This version includes a touch lab and a user-calibrated visual tap routine.
-**It does not yet include verified daily farming, boss loops or character combat.**
+This version includes a touch lab, a single visual tap routine, and **Automations**:
+multi-step flows with loops, combat rotations and starters modelled on the desktop
+tasks. You teach every image and control position on your own phone.
+**No flow has been verified in the real game yet.** See the
+[Automations guide](../docs/android-automations.md).
 
 ## Try it
 
