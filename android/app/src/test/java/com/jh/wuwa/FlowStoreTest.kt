@@ -2,6 +2,7 @@ package com.jh.wuwa
 
 import com.jh.wuwa.core.ControlLayout
 import com.jh.wuwa.core.Flow
+import com.jh.wuwa.core.FlowProgram
 import com.jh.wuwa.core.FlowStep
 import com.jh.wuwa.core.GameControl
 import com.jh.wuwa.core.NormalizedPoint
@@ -259,6 +260,201 @@ class FlowStoreTest : IsolatedAndroidTest() {
         assertEquals(listOf("again"), FlowStore.flows(application).map { it.id })
     }
 
+    /** Keys that version 0.2 never wrote. */
+    private val newStepKeys = listOf("text", "rowText", "area", "number", "skipSteps", "flowId")
+
+    private fun assertSameTemplate(expected: VisualTemplate, actual: VisualTemplate) {
+        assertEquals(expected.region, actual.region)
+        assertEquals(expected.frameWidth, actual.frameWidth)
+        assertEquals(expected.frameHeight, actual.frameHeight)
+        assertEquals(expected.sampleSize, actual.sampleSize)
+        assertTrue(expected.samples.contentEquals(actual.samples))
+    }
+
+    @Test
+    fun everyNewStepFieldAndTheAreasRoundTrip() {
+        val area = NormalizedRect(0.1f, 0.2f, 0.9f, 0.75f)
+        val steps = listOf(
+            FlowStep(
+                kind = StepKind.TAP_TEXT, label = "Claim 领取", text = "Claim|领取", rowText = "Claim",
+                area = area, timeoutMs = 9_000, onTimeout = OnTimeout.SKIP, skipSteps = 2,
+            ),
+            FlowStep(kind = StepKind.COUNT_TEXT, label = "Count dailies", text = "Daily", number = 4,
+                area = NormalizedRect(0f, 0f, 1f, 0.5f)),
+            FlowStep(kind = StepKind.CHECK_NUMBER, label = "Stamina", text = "/240", number = 60),
+            FlowStep(kind = StepKind.RUN_FLOW, label = "Run child", flowId = "child-1",
+                onTimeout = OnTimeout.SKIP, skipSteps = 1),
+            FlowStep(kind = StepKind.WALK_TO_ECHO, label = "Walk to echo", text = "Echo", area = area),
+            FlowStep(kind = StepKind.TAP_TEXT, label = "Default fields"),
+        )
+        FlowStore.save(application, flow("new-fields", "New fields", steps))
+        val loaded = FlowStore.flow(application, "new-fields")!!
+        assertEquals(steps.size, loaded.steps.size)
+        for ((expected, actual) in steps.zip(loaded.steps)) assertSameStep(expected, actual)
+        assertEquals(area, loaded.steps[0].area)
+        assertNull(loaded.steps.last().area)
+    }
+
+    @Test
+    fun readyLooksRoundTripThroughStorageAndBackup() {
+        val look = image()
+        val layout = ControlLayout(
+            96, 64,
+            mapOf(GameControl.STICK_CENTER to NormalizedPoint(0.5f, 0.5f), GameControl.ATTACK to NormalizedPoint(0.8f, 0.7f)),
+            readyLooks = mapOf(GameControl.ATTACK to look),
+        )
+        FlowStore.saveLayout(application, layout)
+        val stored = FlowStore.layout(application)!!
+        assertEquals(layout.points, stored.points)
+        assertEquals(setOf(GameControl.ATTACK), stored.readyLooks.keys)
+        assertSameTemplate(look, stored.readyLooks.getValue(GameControl.ATTACK))
+
+        val backup = FlowStore.exportJson(application)
+        prefs.edit().clear().commit()
+        FlowStore.importJson(application, backup)
+        val restored = FlowStore.layout(application)!!
+        assertEquals(layout.points, restored.points)
+        assertSameTemplate(look, restored.readyLooks.getValue(GameControl.ATTACK))
+    }
+
+    @Test
+    fun flowsAndControlsSavedByVersion02StillLoadWithDefaults() {
+        FlowStore.save(application, flow("old", "Old flow", listOf(
+            waitStep("Old wait"),
+            FlowStep(kind = StepKind.PERFORM, label = "Old controls", rotation = "attack*2", timeoutMs = 300),
+        )))
+        FlowStore.saveLayout(application, ControlLayout(96, 64,
+            mapOf(GameControl.ATTACK to NormalizedPoint(0.5f, 0.5f)), readyLooks = mapOf(GameControl.ATTACK to image())))
+        val current = JSONObject(FlowStore.exportJson(application))
+        // Exactly what a 0.2 install wrote: no new step keys and no ready looks.
+        val legacyFlows = current.getJSONArray("flows")
+        for (flowIndex in 0 until legacyFlows.length()) {
+            val steps = legacyFlows.getJSONObject(flowIndex).getJSONArray("steps")
+            for (stepIndex in 0 until steps.length()) {
+                newStepKeys.forEach { steps.getJSONObject(stepIndex).remove(it) }
+            }
+        }
+        val legacyControls = current.getJSONObject("controls").apply { remove("readyLooks") }
+        prefs.edit()
+            .putString("flows", legacyFlows.toString())
+            .putString("controls", legacyControls.toString())
+            .commit()
+
+        val loaded = FlowStore.flow(application, "old")!!
+        assertEquals(2, loaded.steps.size)
+        assertEquals("Old wait", loaded.steps[0].label)
+        assertEquals("", loaded.steps[0].text)
+        assertEquals("", loaded.steps[0].rowText)
+        assertNull(loaded.steps[0].area)
+        assertEquals(1, loaded.steps[0].number)
+        assertEquals(0, loaded.steps[0].skipSteps)
+        assertEquals("", loaded.steps[0].flowId)
+        assertEquals("attack*2", loaded.steps[1].rotation)
+
+        val layout = FlowStore.layout(application)!!
+        assertEquals(NormalizedPoint(0.5f, 0.5f), layout.points[GameControl.ATTACK])
+        assertTrue(layout.readyLooks.isEmpty())
+    }
+
+    /** A valid backup whose first step has been edited by [edit]. */
+    private fun backupWithFirstStep(edit: JSONObject.() -> Unit): String {
+        FlowStore.save(application, flow("local", "Local", listOf(waitStep())))
+        FlowStore.saveLayout(application, ControlLayout(96, 64,
+            mapOf(GameControl.ATTACK to NormalizedPoint(0.5f, 0.5f)), readyLooks = mapOf(GameControl.ATTACK to image())))
+        val backup = validBackup()
+        backup.getJSONArray("flows").getJSONObject(0).getJSONArray("steps").getJSONObject(0).edit()
+        return backup.toString()
+    }
+
+    @Test
+    fun outOfRangeNewStepNumbersAreRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("number", 1_000_001) })
+        rejectsImport(backupWithFirstStep { put("number", -1) })
+        rejectsImport(backupWithFirstStep { put("number", 2.5) })
+        rejectsImport(backupWithFirstStep { put("number", "3") })
+        rejectsImport(backupWithFirstStep { put("skipSteps", Flow.MAX_STEPS + 1) })
+        rejectsImport(backupWithFirstStep { put("skipSteps", -1) })
+    }
+
+    @Test
+    fun overlongNewStepTextAndFlowIdsAreRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("text", "x".repeat(501)) })
+        rejectsImport(backupWithFirstStep { put("rowText", "x".repeat(501)) })
+        rejectsImport(backupWithFirstStep { put("flowId", "x".repeat(65)) })
+    }
+
+    @Test
+    fun impossibleAreasAreRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("area", JSONObject().put("left", 0.8).put("top", 0.1).put("right", 0.2).put("bottom", 0.9)) })
+        rejectsImport(backupWithFirstStep { put("area", JSONObject().put("left", 0.1).put("top", 0.1).put("right", 1.2).put("bottom", 0.9)) })
+        rejectsImport(backupWithFirstStep { put("area", JSONObject().put("left", 0.1).put("top", 0.1).put("right", 0.9)) })
+    }
+
+    @Test
+    fun readyLooksWithAnUnknownControlOrTruncatedSamplesAreRejectedOnImport() {
+        val look = RoutineStore.encodeTemplate(image())
+        val unknownControl = JSONObject(backupWithFirstStep {})
+        unknownControl.getJSONObject("controls").put("readyLooks", JSONObject().put("warp", look))
+        rejectsImport(unknownControl.toString())
+
+        val truncated = JSONObject(backupWithFirstStep {})
+        truncated.getJSONObject("controls").put(
+            "readyLooks",
+            JSONObject().put("attack", JSONObject(look.toString()).put("samples", "AAAA")),
+        )
+        rejectsImport(truncated.toString())
+    }
+
+    // Expected to fail until FlowStore.decodeStep checks the JSON type: optString and optJSONObject
+    // silently turn these wrong types into defaults instead of rejecting the backup.
+    @Test
+    fun aNumberInTheTextFieldIsRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("text", 5) })
+    }
+
+    @Test
+    fun aNumberInTheFlowIdFieldIsRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("flowId", 7) })
+    }
+
+    @Test
+    fun aStringInTheAreaFieldIsRejectedOnImport() {
+        rejectsImport(backupWithFirstStep { put("area", "oops") })
+    }
+
+    @Test
+    fun aFlowChainSurvivesExportAndImportWithWorkingLinks() {
+        val grandchild = flow("grand", "Grandchild", listOf(waitStep("Grand wait")))
+        val child = flow("child", "Child", listOf(
+            FlowStep(kind = StepKind.TAP_TEXT, label = "Claim", text = "Claim"),
+            FlowStep(kind = StepKind.RUN_FLOW, label = "Run grandchild", flowId = "grand"),
+        ))
+        val root = flow("root", "Root", listOf(
+            waitStep("Root wait"),
+            FlowStep(kind = StepKind.RUN_FLOW, label = "Run child", flowId = "child"),
+        ))
+        FlowStore.save(application, root)
+        FlowStore.save(application, child)
+        FlowStore.save(application, grandchild)
+
+        val backup = FlowStore.exportJson(application)
+        prefs.edit().clear().commit()
+        assertEquals(3, FlowStore.importJson(application, backup))
+
+        val library = FlowStore.flows(application)
+        assertEquals(setOf("root", "child", "grand"), library.map { it.id }.toSet())
+        val restoredRoot = FlowStore.flow(application, "root")!!
+        assertTrue(restoredRoot.problems(null, library).isEmpty())
+
+        // Building the program resolves every link through the restored library.
+        FlowProgram(restoredRoot, layout = null, library = library)
+
+        // Dropping the grandchild must break the chain, proving the link really goes through its id.
+        val withoutGrandchild = library.filter { it.id != "grand" }
+        val problems = restoredRoot.problems(null, withoutGrandchild)
+        assertTrue(problems.toString(), problems.any { it.contains("Run grandchild") || it.contains("choose which flow") })
+    }
+
     private fun assertSameStep(expected: FlowStep, actual: FlowStep) {
         assertEquals(expected.kind, actual.kind)
         assertEquals(expected.label, actual.label)
@@ -267,6 +463,12 @@ class FlowStoreTest : IsolatedAndroidTest() {
         assertEquals(expected.onTimeout, actual.onTimeout)
         assertEquals(expected.matchThreshold, actual.matchThreshold, 0.0)
         assertEquals(expected.waitUntilGone, actual.waitUntilGone)
+        assertEquals(expected.text, actual.text)
+        assertEquals(expected.rowText, actual.rowText)
+        assertEquals(expected.area, actual.area)
+        assertEquals(expected.number, actual.number)
+        assertEquals(expected.skipSteps, actual.skipSteps)
+        assertEquals(expected.flowId, actual.flowId)
         if (expected.image == null) {
             assertNull(actual.image)
         } else {

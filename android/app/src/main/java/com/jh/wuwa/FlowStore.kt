@@ -129,13 +129,21 @@ object FlowStore {
         matchThreshold = json.getDouble("matchThreshold"),
         waitUntilGone = json.getBoolean("waitUntilGone"),
         // Absent in flows saved by 0.2.
-        text = json.optString("text"),
-        rowText = json.optString("rowText"),
-        area = json.optJSONObject("area")?.let(::decodeArea),
+        text = optionalText(json, "text"),
+        rowText = optionalText(json, "rowText"),
+        area = if (json.has("area")) decodeArea(json.getJSONObject("area")) else null,
         number = if (json.has("number")) RoutineStore.exactInt(json, "number", 0, 1_000_000) else 1,
         skipSteps = if (json.has("skipSteps")) RoutineStore.exactInt(json, "skipSteps", 0, Flow.MAX_STEPS) else 0,
-        flowId = json.optString("flowId"),
+        flowId = optionalText(json, "flowId"),
     )
+
+    /** Missing is fine, a wrong type is not: getString would quietly turn numbers into text. */
+    private fun optionalText(json: JSONObject, key: String): String {
+        if (!json.has(key)) return ""
+        val value = json.get(key)
+        require(value is String) { "$key must be text" }
+        return value
+    }
 
     internal fun encodeArea(area: NormalizedRect) = JSONObject()
         .put("left", area.left).put("top", area.top).put("right", area.right).put("bottom", area.bottom)

@@ -2,6 +2,7 @@ package com.jh.wuwa
 
 import android.app.Activity
 import android.content.res.Configuration
+import android.graphics.Bitmap
 import android.os.Looper
 import android.os.SystemClock
 import android.view.MotionEvent
@@ -12,9 +13,11 @@ import com.jh.wuwa.core.ControlLayout
 import com.jh.wuwa.core.Flow
 import com.jh.wuwa.core.FlowStep
 import com.jh.wuwa.core.GameControl
+import com.jh.wuwa.core.GrayFrame
 import com.jh.wuwa.core.NormalizedPoint
 import com.jh.wuwa.core.NormalizedRect
 import com.jh.wuwa.core.StepKind
+import com.jh.wuwa.runtime.CapturedFrame
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
@@ -240,6 +243,82 @@ class ControlsActivityTest : IsolatedAndroidTest() {
         val controller = Robolectric.buildActivity(ControlsActivity::class.java).create().start().resume().visible()
         controller.pause().stop().destroy()
         assertNull(ControlsActivity.pendingFrame)
+    }
+
+    /**
+     * A 200 x 200 frame. The 96 x 64 fixture is too small: a button's look needs at least 8 pixels
+     * on each side. Texture is everywhere except a flat grey patch around the Skill spot (0.8, 0.8).
+     */
+    private fun texturedCapture(): CapturedFrame {
+        val size = 200
+        val pixels = ByteArray(size * size) { index ->
+            val x = index % size
+            val y = index / size
+            when {
+                x in 140..180 && y in 140..180 -> 128.toByte()
+                (x / 4 + y / 4) % 2 == 0 -> 40.toByte()
+                else -> 210.toByte()
+            }
+        }
+        val argb = IntArray(size * size) { index ->
+            val value = pixels[index].toInt() and 0xff
+            (0xff shl 24) or (value shl 16) or (value shl 8) or value
+        }
+        return CapturedFrame(
+            Bitmap.createBitmap(argb, size, size, Bitmap.Config.ARGB_8888),
+            GrayFrame(size, size, pixels, SystemClock.elapsedRealtime()),
+            size, size, 0, RoutineStore.DEFAULT_TARGET,
+        )
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port")
+    fun savingControlsStoresAReadyLookForEachButtonWithAVisibleIconButNoneForTheJoystick() {
+        ControlsActivity.pendingFrame = texturedCapture()
+        val controller = Robolectric.buildActivity(ControlsActivity::class.java).create().start().resume().visible()
+        try {
+            val activity = controller.get()
+            val map = controlMap(activity)
+            sized(map, 400, 400) // The 200 x 200 frame fills 400 x 400 at 2x.
+            tap(map, 200f, 200f) // Joystick centre
+            tap(map, 200f, 120f) // Joystick pushed fully up
+            tap(map, 80f, 80f) // Basic attack, on texture
+            button(activity, "Dodge").performClick()
+            tap(map, 80f, 160f) // Dodge, on texture
+            button(activity, "Save controls").performClick()
+
+            val stored = FlowStore.layout(application)
+            assertNotNull(stored)
+            assertEquals(setOf(GameControl.ATTACK, GameControl.DODGE), stored!!.readyLooks.keys)
+            assertNull(stored.readyLooks[GameControl.STICK_CENTER])
+            assertNull(stored.readyLooks[GameControl.STICK_EDGE])
+            assertEquals(4, stored.points.size)
+        } finally {
+            controller.pause().stop().destroy()
+        }
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h891dp-port")
+    fun aButtonOnAFlatAreaWithoutAVisibleIconGetsNoReadyLook() {
+        ControlsActivity.pendingFrame = texturedCapture()
+        val controller = Robolectric.buildActivity(ControlsActivity::class.java).create().start().resume().visible()
+        try {
+            val activity = controller.get()
+            val map = controlMap(activity)
+            sized(map, 400, 400)
+            tap(map, 200f, 200f)
+            tap(map, 200f, 120f)
+            button(activity, "Resonance Skill").performClick()
+            tap(map, 320f, 320f) // Skill, on the flat grey patch
+            button(activity, "Save controls").performClick()
+
+            val stored = requireNotNull(FlowStore.layout(application))
+            assertNull("A flat area has too little contrast for a ready look", stored.readyLooks[GameControl.SKILL])
+            assertTrue(stored.points.containsKey(GameControl.SKILL))
+        } finally {
+            controller.pause().stop().destroy()
+        }
     }
 
     @Test

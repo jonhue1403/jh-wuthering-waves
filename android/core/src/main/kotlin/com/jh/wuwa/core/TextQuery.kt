@@ -85,7 +85,9 @@ class TextQuery(text: String) {
             val wanted = normalize(marker)
             return items.sortedWith(compareBy({ it.box.top }, { it.box.left })).firstNotNullOfOrNull { item ->
                 val line = normalize(item.text.replace(",", ""))
-                if (!line.contains(wanted)) null else NUMBER.find(line)?.value?.toIntOrNull()
+                // The marker's own digits must never pass for the value: "/240" alone is unreadable, not 240.
+                if (!line.contains(wanted)) null
+                else NUMBER.find(line.replaceFirst(wanted, " "))?.value?.toIntOrNull()
             }
         }
 
