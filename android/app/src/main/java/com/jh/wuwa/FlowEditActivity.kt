@@ -417,7 +417,7 @@ class FlowEditActivity : Activity() {
         }
         val flow = draft.toFlow()
         FlowStore.save(this, flow)
-        val warnings = flow.problems(FlowStore.layout(this))
+        val warnings = flow.problems(FlowStore.layout(this), FlowStore.flows(this))
         if (warnings.isEmpty()) {
             Toast.makeText(this, "Flow saved", Toast.LENGTH_SHORT).show()
             finish()

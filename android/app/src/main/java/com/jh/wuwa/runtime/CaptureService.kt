@@ -15,6 +15,7 @@ import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
 import android.hardware.display.VirtualDisplay
+import android.media.Image
 import android.media.ImageReader
 import android.media.projection.MediaProjection
 import android.media.projection.MediaProjectionManager
@@ -27,6 +28,7 @@ import android.os.SystemClock
 import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
+import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.GrayFrame
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -209,6 +211,14 @@ class CaptureService : Service() {
                 geometry.width, geometry.height, geometry.rotation, permit.packageName,
             )
             SessionController.acceptFrame(captured, permit)
+            val request = SessionController.wantedSenses
+            if (!request.isEmpty && Perception.idle) {
+                Perception.submit(
+                    this, colorFrame(plane, geometry, now), request,
+                    onResult = { SessionController.acceptSenses(it, permit) },
+                    onFailure = { SessionController.recognitionFailed(it) },
+                )
+            }
         } catch (error: RuntimeException) {
             if (!terminating) main.post {
                 terminate("Screen frame could not be read: ${error.message ?: error.javaClass.simpleName}")
@@ -216,6 +226,36 @@ class CaptureService : Service() {
         } finally {
             image.close()
         }
+    }
+
+    /** Small interface text needs more detail than image matching does. */
+    private fun colorFrame(plane: Image.Plane, geometry: DisplayGeometry, capturedAtMs: Long): ColorFrame {
+        val scale = min(1.0, MAX_READING_SIDE.toDouble() / maxOf(geometry.width, geometry.height))
+        val width = (geometry.width * scale).roundToInt()
+        val height = (geometry.height * scale).roundToInt()
+        val buffer = plane.buffer
+        val pixels = IntArray(width * height)
+        // Average a 2x2 block per output pixel: plain skipping breaks thin strokes.
+        for (y in 0 until height) {
+            val sourceY = (y.toLong() * geometry.height / height).toInt()
+            val nextY = min(sourceY + 1, geometry.height - 1)
+            for (x in 0 until width) {
+                val sourceX = (x.toLong() * geometry.width / width).toInt()
+                val nextX = min(sourceX + 1, geometry.width - 1)
+                val a = sourceY * plane.rowStride + sourceX * plane.pixelStride
+                val b = sourceY * plane.rowStride + nextX * plane.pixelStride
+                val c = nextY * plane.rowStride + sourceX * plane.pixelStride
+                val d = nextY * plane.rowStride + nextX * plane.pixelStride
+                var color = 0xff
+                for (channel in 0..2) {
+                    val sum = (buffer.get(a + channel).toInt() and 0xff) + (buffer.get(b + channel).toInt() and 0xff) +
+                        (buffer.get(c + channel).toInt() and 0xff) + (buffer.get(d + channel).toInt() and 0xff)
+                    color = (color shl 8) or (sum shr 2)
+                }
+                pixels[y * width + x] = color
+            }
+        }
+        return ColorFrame(width, height, pixels, capturedAtMs)
     }
 
     private fun registerInterruptionListeners() {
@@ -363,6 +403,7 @@ class CaptureService : Service() {
         private const val EXTRA_RESULT_DATA = "resultData"
         private const val FRAME_INTERVAL_MS = 200L
         private const val MAX_ANALYSIS_WIDTH = 720
+        private const val MAX_READING_SIDE = 1280
 
         fun start(context: Context, resultCode: Int, resultData: Intent) {
             context.startForegroundService(Intent(context, CaptureService::class.java).apply {

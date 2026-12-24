@@ -42,6 +42,8 @@ data class ControlLayout(
     val frameWidth: Int,
     val frameHeight: Int,
     val points: Map<GameControl, NormalizedPoint>,
+    /** How each button looked while it was ready to use, for "press only when ready". */
+    val readyLooks: Map<GameControl, VisualTemplate> = emptyMap(),
 ) {
     init { requireFrameDimensions(frameWidth, frameHeight) }
 
@@ -58,5 +60,26 @@ data class ControlLayout(
             (center.x + direction.right * radius / frameWidth).coerceIn(0f, 1f),
             (center.y + direction.down * radius / frameHeight).coerceIn(0f, 1f),
         )
+    }
+
+    companion object {
+        /**
+         * Learns the look of every tappable button from one frame. Buttons whose icon has too
+         * little contrast are left out, so a rotation that depends on them reports it.
+         */
+        fun learn(frame: GrayFrame, points: Map<GameControl, NormalizedPoint>): ControlLayout {
+            val halfHeight = 0.04f
+            val halfWidth = halfHeight * frame.height / frame.width
+            val looks = points.filterKeys { it.tappable }.mapNotNull { (control, point) ->
+                runCatching {
+                    val region = NormalizedRect(
+                        (point.x - halfWidth).coerceIn(0f, 1f), (point.y - halfHeight).coerceIn(0f, 1f),
+                        (point.x + halfWidth).coerceIn(0f, 1f), (point.y + halfHeight).coerceIn(0f, 1f),
+                    )
+                    control to TemplateMatcher.capture(frame, region)
+                }.getOrNull()
+            }.toMap()
+            return ControlLayout(frame.width, frame.height, points, looks)
+        }
     }
 }

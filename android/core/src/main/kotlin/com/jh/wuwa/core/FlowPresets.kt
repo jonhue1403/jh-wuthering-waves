@@ -1,6 +1,9 @@
 package com.jh.wuwa.core
 
-/** A starter flow. The user supplies every image and control position. */
+/**
+ * A starter flow. The user supplies images and control positions; texts are prefilled for
+ * the languages the desktop version knows. A RUN_FLOW step names another preset's key.
+ */
 data class FlowPreset(
     val key: String,
     val title: String,
@@ -11,6 +14,25 @@ data class FlowPreset(
     val steps: List<FlowStep>,
 ) {
     fun create(id: String, targetPackage: String): Flow = Flow(id, title, targetPackage, steps, loops)
+
+    /** This flow first, followed by every flow it runs, linked by freshly made ids. */
+    fun createAll(targetPackage: String, newId: () -> String): List<Flow> {
+        val presets = linkedMapOf<String, FlowPreset>()
+        fun collect(preset: FlowPreset) {
+            if (presets.put(preset.key, preset) != null) return
+            preset.steps.filter { it.kind == StepKind.RUN_FLOW }.forEach { step ->
+                collect(FlowPresets.all.first { it.key == step.flowId })
+            }
+        }
+        collect(this)
+        val ids = presets.keys.associateWith { newId() }
+        return presets.values.map { preset ->
+            val linked = preset.steps.map {
+                if (it.kind == StepKind.RUN_FLOW) it.copy(flowId = ids.getValue(it.flowId)) else it
+            }
+            Flow(ids.getValue(preset.key), preset.title, targetPackage, linked, preset.loops)
+        }
+    }
 }
 
 object FlowPresets {

@@ -42,9 +42,9 @@ class FlowTest {
     }
 
     @Test
-    fun pauseOnlyFlowNeedsAnImageOrControls() {
+    fun pauseOnlyFlowIsRejected() {
         assertEquals(
-            listOf("Add a step that uses an image or the game controls"),
+            listOf("Add a step that does more than pause"),
             flow(pause(), pause()).problems(null),
         )
     }
@@ -67,7 +67,7 @@ class FlowTest {
     @Test
     fun controlStepWithoutPositionsIsNotDescribedAsHavingNoControls() {
         val problems = flow(perform("attack, skill")).problems(null)
-        assertFalse(problems.toString(), problems.any { it.contains("Add a step that uses an image or the game controls") })
+        assertFalse(problems.toString(), problems.any { it.contains("Add a step that does more than pause") })
     }
 
     @Test

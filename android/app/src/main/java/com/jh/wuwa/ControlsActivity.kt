@@ -176,7 +176,8 @@ class ControlsActivity : Activity() {
                 return
             }
         }
-        runCatching { FlowStore.saveLayout(this, ControlLayout(frameWidth, frameHeight, placed.toMap())) }
+        val frame = pendingFrame ?: return fail("Capture the game again to set controls")
+        runCatching { FlowStore.saveLayout(this, ControlLayout.learn(frame.gray, placed.toMap())) }
             .onSuccess {
                 Toast.makeText(this, "Controls saved", Toast.LENGTH_LONG).show()
                 finish()

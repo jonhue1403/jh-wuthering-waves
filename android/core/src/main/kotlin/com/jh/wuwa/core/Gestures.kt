@@ -66,4 +66,19 @@ object GesturePresets {
         val sway = List(20) { if (it % 2 == 0) nearEdge else edge }
         return GesturePlan(listOf(TouchStroke(listOf(center, edge) + sway, 0, durationMs)))
     }
+
+    /**
+     * Turns the camera by dragging across the open area right of the centre.
+     * [right] and [down] are fractions of the screen.
+     */
+    fun look(right: Float, down: Float): GesturePlan = drag(NormalizedPoint(0.62f, 0.38f), right, down, 300)
+
+    /** Scrolls a list under the horizontal position [x]; positive [amount] shows what is further down. */
+    fun scroll(amount: Float, x: Float = 0.5f): GesturePlan =
+        drag(NormalizedPoint(x, 0.5f + amount / 2), 0f, -amount, 450)
+
+    private fun drag(from: NormalizedPoint, right: Float, down: Float, durationMs: Long): GesturePlan {
+        val to = NormalizedPoint((from.x + right).coerceIn(0f, 1f), (from.y + down).coerceIn(0f, 1f))
+        return GesturePlan(listOf(TouchStroke(listOf(from, to), 0, durationMs)))
+    }
 }

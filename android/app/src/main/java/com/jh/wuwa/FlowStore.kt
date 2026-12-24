@@ -6,6 +6,7 @@ import com.jh.wuwa.core.Flow
 import com.jh.wuwa.core.FlowStep
 import com.jh.wuwa.core.GameControl
 import com.jh.wuwa.core.NormalizedPoint
+import com.jh.wuwa.core.NormalizedRect
 import com.jh.wuwa.core.OnTimeout
 import com.jh.wuwa.core.StepKind
 import org.json.JSONArray
@@ -88,6 +89,12 @@ object FlowStore {
                     put("matchThreshold", step.matchThreshold)
                     put("waitUntilGone", step.waitUntilGone)
                     step.image?.let { put("image", RoutineStore.encodeTemplate(it)) }
+                    put("text", step.text)
+                    put("rowText", step.rowText)
+                    step.area?.let { put("area", encodeArea(it)) }
+                    put("number", step.number)
+                    put("skipSteps", step.skipSteps)
+                    put("flowId", step.flowId)
                 }
             }))
         }
@@ -121,6 +128,21 @@ object FlowStore {
         onTimeout = OnTimeout.valueOf(json.getString("onTimeout")),
         matchThreshold = json.getDouble("matchThreshold"),
         waitUntilGone = json.getBoolean("waitUntilGone"),
+        // Absent in flows saved by 0.2.
+        text = json.optString("text"),
+        rowText = json.optString("rowText"),
+        area = json.optJSONObject("area")?.let(::decodeArea),
+        number = if (json.has("number")) RoutineStore.exactInt(json, "number", 0, 1_000_000) else 1,
+        skipSteps = if (json.has("skipSteps")) RoutineStore.exactInt(json, "skipSteps", 0, Flow.MAX_STEPS) else 0,
+        flowId = json.optString("flowId"),
+    )
+
+    internal fun encodeArea(area: NormalizedRect) = JSONObject()
+        .put("left", area.left).put("top", area.top).put("right", area.right).put("bottom", area.bottom)
+
+    internal fun decodeArea(json: JSONObject) = NormalizedRect(
+        RoutineStore.unit(json, "left"), RoutineStore.unit(json, "top"),
+        RoutineStore.unit(json, "right"), RoutineStore.unit(json, "bottom"),
     )
 
     private fun encodeLayout(layout: ControlLayout) = JSONObject().apply {
@@ -130,6 +152,9 @@ object FlowStore {
             layout.points.forEach { (control, point) ->
                 put(control.token, JSONObject().put("x", point.x).put("y", point.y))
             }
+        })
+        put("readyLooks", JSONObject().apply {
+            layout.readyLooks.forEach { (control, look) -> put(control.token, RoutineStore.encodeTemplate(look)) }
         })
     }
 
@@ -143,6 +168,12 @@ object FlowStore {
                 requireNotNull(GameControl.fromToken(token)) { "Unknown control $token" } to
                     NormalizedPoint(RoutineStore.unit(point, "x"), RoutineStore.unit(point, "y"))
             },
+            json.optJSONObject("readyLooks")?.let { looks ->
+                looks.keys().asSequence().associate { token ->
+                    requireNotNull(GameControl.fromToken(token)) { "Unknown control $token" } to
+                        RoutineStore.decodeTemplate(looks.getJSONObject(token))
+                }
+            }.orEmpty(),
         )
     }
 }

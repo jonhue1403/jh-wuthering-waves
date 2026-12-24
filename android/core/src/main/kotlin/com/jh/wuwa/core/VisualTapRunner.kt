@@ -84,6 +84,7 @@ class VisualTapRunner(val routine: TapRoutine, val startedAtMs: Long) : Automati
         nowMs: Long,
         targetActive: Boolean,
         captureActive: Boolean,
+        senses: Senses,
     ): RoutineDecision {
         if (finished) return RoutineDecision.Finished(message)
         if (nowMs < startedAtMs) return finish("Monotonic clock changed; start a new session")

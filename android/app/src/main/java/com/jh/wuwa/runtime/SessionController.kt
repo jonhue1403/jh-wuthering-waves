@@ -14,6 +14,8 @@ import com.jh.wuwa.core.GesturePlan
 import com.jh.wuwa.core.GesturePresets
 import com.jh.wuwa.core.GrayFrame
 import com.jh.wuwa.core.RoutineDecision
+import com.jh.wuwa.core.SenseRequest
+import com.jh.wuwa.core.Senses
 import org.json.JSONArray
 import org.json.JSONObject
 import java.util.concurrent.CopyOnWriteArraySet
@@ -79,6 +81,10 @@ object SessionController {
     private var captureStartedAt = 0L
     private var announceFirstFrame = false
     private data class PendingFrame(val capture: CapturedFrame, val permit: CapturePermit)
+    private var senses = Senses.NONE
+    /** Read by the capture thread to decide whether an image has to be recognised. */
+    @Volatile internal var wantedSenses = SenseRequest.NONE
+        private set
     private val pendingFrame = AtomicReference<PendingFrame?>(null)
     private val frameDeliveryScheduled = AtomicBoolean(false)
 
@@ -158,6 +164,7 @@ object SessionController {
         }
         runner = null
         pending = null
+        wantedSenses = SenseRequest.NONE
         manualGesture = false
         status = reason
         if (wasRunning) record("routine_stopped", reason)
@@ -227,7 +234,7 @@ object SessionController {
         return JSONObject().apply {
             put("schemaVersion", 1)
             put("app", "JH Wuwa Mobile")
-            put("version", "0.2.0-prototype")
+            put("version", "0.3.0-prototype")
             put("evidenceScope", "Runtime diagnostics; not proof of successful gameplay")
             put("device", JSONObject().apply {
                 put("manufacturer", Build.MANUFACTURER)
@@ -307,6 +314,7 @@ object SessionController {
 
     internal fun captureStopped(reason: String) = onMain {
         captureActive = false
+        Perception.release()
         invalidateFocus()
         pendingFrame.set(null)
         stopRoutine(reason)
@@ -316,6 +324,7 @@ object SessionController {
 
     internal fun captureFailed(reason: String) = onMain {
         captureActive = false
+        Perception.release()
         invalidateFocus()
         pendingFrame.set(null)
         stopRoutine(reason)
@@ -377,6 +386,18 @@ object SessionController {
         publish()
     }
 
+    /** Recognition finishes long after capture, so results from before a focus change are dropped. */
+    internal fun acceptSenses(result: Senses, permit: CapturePermit) = onMain {
+        if (!captureActive || permit.focusEpoch != focusEpoch) return@onMain
+        senses = Senses(result.text ?: senses.text, result.echoes ?: senses.echoes)
+    }
+
+    internal fun recognitionFailed(reason: String) = onMain {
+        if (wantedSenses.isEmpty) return@onMain
+        record("recognition_failed", reason)
+        stopRoutine("Text recognition stopped working: $reason")
+    }
+
     internal fun isAllowedPackage(packageName: String?): Boolean = when (packageName) {
         null -> false
         appPackage -> labActive // The main/configuration activities are never touch targets.
@@ -420,8 +441,8 @@ object SessionController {
             if (!isRoutineTargetActive(armed.targetPackage) || candidate == null ||
                 candidate.sourcePackage != armed.targetPackage || !fresh(candidate)
             ) return
-            if (candidate.gray.width != armed.frameWidth ||
-                candidate.gray.height != armed.frameHeight
+            if (armed.frameWidth != 0 && (candidate.gray.width != armed.frameWidth ||
+                candidate.gray.height != armed.frameHeight)
             ) {
                 stopRoutine("Capture dimensions changed. Create a new calibration.")
                 return
@@ -443,7 +464,9 @@ object SessionController {
             stopRoutine("Target capture stalled. Restart capture before continuing.")
             return
         }
-        when (val decision = active.update(latest.gray, now, targetActive = true, captureActive = true)) {
+        val decision = active.update(latest.gray, now, targetActive = true, captureActive = true, senses = senses)
+        wantedSenses = active.senseRequest
+        when (decision) {
             RoutineDecision.Wait -> {
                 status = active.message
                 taps = active.completedTaps
@@ -478,6 +501,7 @@ object SessionController {
         taps = active.completedTaps
         runner = null
         pending = null
+        wantedSenses = SenseRequest.NONE
         generation++
         status = reason
         record("routine_finished", reason)
@@ -501,6 +525,7 @@ object SessionController {
     private fun invalidateFocus() {
         focusEpoch++
         focusChangedAt = SystemClock.elapsedRealtime()
+        senses = Senses.NONE
     }
 
     private fun fail(reason: String) {

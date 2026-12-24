@@ -110,19 +110,19 @@ class FlowsActivity : Activity() {
         flowList.removeAllViews()
         val flows = FlowStore.flows(this)
         if (flows.isEmpty()) flowList.addView(Ui.label(this, "No flows yet. Add a starter below or make a new empty flow.", 14f, Ui.muted))
-        flows.forEach { flowList.addView(flowPanel(it, layout)) }
+        flows.forEach { flowList.addView(flowPanel(it, layout, flows)) }
 
         starterList.removeAllViews()
         if (FlowPresets.all.isEmpty()) starterList.addView(Ui.label(this, "No starters yet.", 14f, Ui.muted))
         FlowPresets.all.forEach { starterList.addView(starterPanel(it)) }
     }
 
-    private fun flowPanel(flow: Flow, layout: ControlLayout?): LinearLayout {
+    private fun flowPanel(flow: Flow, layout: ControlLayout?, library: List<Flow>): LinearLayout {
         val panel = Ui.panel(this)
         panel.addView(Ui.label(this, flow.name, 19f, bold = true))
         val loops = if (flow.loops == 1) "1 loop" else "${flow.loops} loops"
         panel.addView(Ui.label(this, "${flow.steps.size} steps  ·  $loops", 13f, Ui.muted))
-        val problems = flow.problems(layout)
+        val problems = flow.problems(layout, library)
         if (problems.isEmpty()) {
             panel.addView(Ui.label(this, "Ready to run", 14f, Ui.accent))
         } else {
@@ -145,7 +145,7 @@ class FlowsActivity : Activity() {
         panel.addView(Ui.label(this, preset.title, 17f, bold = true))
         panel.addView(Ui.label(this, preset.description, 14f, Ui.muted))
         panel.addView(Ui.button(this, "Add") {
-            addFlow("Added ${preset.title}") { preset.create(newId(), RoutineStore.target(this)) }
+            addFlows("Added ${preset.title}") { preset.createAll(RoutineStore.target(this), ::newId) }
         })
         return panel
     }
@@ -158,7 +158,8 @@ class FlowsActivity : Activity() {
 
     private fun run(flow: Flow) {
         val layout = FlowStore.layout(this)
-        val problems = flow.problems(layout)
+        val library = FlowStore.flows(this)
+        val problems = flow.problems(layout, library)
         if (problems.isNotEmpty()) return showError("Finish this flow first:\n" + missingText(problems))
         if (flow.targetPackage != RoutineStore.target(this)) {
             return showError("This flow belongs to a different game package. Select that package on the main screen first.")
@@ -167,7 +168,7 @@ class FlowsActivity : Activity() {
         if (!SessionController.snapshot.accessibilityConnected) return showError("Enable touch control first")
         val launch = packageManager.getLaunchIntentForPackage(flow.targetPackage)
             ?: return showError("The selected game is not installed or cannot be opened")
-        val program = runCatching { FlowProgram(flow, layout) }
+        val program = runCatching { FlowProgram(flow, layout, library) }
             .getOrElse { return showError(it.message ?: "This flow cannot run yet") }
         SessionController.startRoutine(this, program)
         runCatching { startActivity(launch) }.onFailure {
@@ -185,8 +186,10 @@ class FlowsActivity : Activity() {
         startActivity(Intent(this, ControlsActivity::class.java))
     }
 
-    private fun addFlow(message: String, make: () -> Flow) {
-        runCatching { FlowStore.save(this, make()) }
+    private fun addFlow(message: String, make: () -> Flow) = addFlows(message) { listOf(make()) }
+
+    private fun addFlows(message: String, make: () -> List<Flow>) {
+        runCatching { make().forEach { FlowStore.save(this, it) } }
             .onSuccess { toast(message) }
             .onFailure { showError(it.message ?: "Could not save the flow") }
         rebuildLists()
