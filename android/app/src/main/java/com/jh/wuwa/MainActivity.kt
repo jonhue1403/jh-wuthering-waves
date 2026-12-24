@@ -124,7 +124,7 @@ class MainActivity : Activity() {
             }.onFailure { showError(it.message ?: "Invalid package") }
         })
         page.addView(advanced)
-        page.addView(Ui.label(this, "0.2 · Prototype\nFlows only do what you set up. No game result is verified in this release. Keep the phone unlocked and the game visible.", 13f, Ui.warning))
+        page.addView(Ui.label(this, "0.3 · Prototype\nFlows only do what you set up. No game result is verified in this release. Keep the phone unlocked and the game visible.", 13f, Ui.warning))
         Ui.gap(page, 20)
         setContentView(scroll)
         Ui.insetRoot(this, scroll)

@@ -5,8 +5,8 @@ matching and bounded touch actions on the phone. No running PC, root, API key or
 cloud service is needed during a session.
 
 This version includes a touch lab, a single visual tap routine, and **Automations**:
-multi-step flows with loops, combat rotations and starters modelled on the desktop
-tasks. You teach every image and control position on your own phone.
+multi-step flows with loops, on-device text recognition, combat rotations and starters
+modelled on the desktop tasks. You place the controls and some images on your own phone.
 **No flow has been verified in the real game yet.** See the
 [Automations guide](../docs/android-automations.md).
 
@@ -47,7 +47,8 @@ Install JDK 17 and Android SDK platform 35/build-tools 35.0.0. From this directo
 
 On Windows use `gradlew.bat`. Set `ANDROID_HOME` or your local `local.properties`
 to the SDK location. The Gradle wrapper downloads the pinned Gradle 8.11.1
-distribution and verifies its checksum.
+distribution and verifies its checksum. The first build also downloads the PP-OCRv6 models
+(Apache 2.0) from PyPI, pinned by checksum; the echo model comes from `../assets`.
 
 APK: `app/build/outputs/apk/debug/app-debug.apk`. This is a debug-signed prototype;
 builds from different machines may have different signing keys and require
