@@ -179,6 +179,47 @@ class FlowPresetsTest {
         }
     }
 
+    private fun line(x: Float, y: Float, text: String) =
+        TextItem(text, 0.99, NormalizedRect(x - 0.02f, y - 0.01f, x + 0.02f, y + 0.01f))
+
+    /** What a text step would tap: reading keeps only lines centred in the step's area. */
+    private fun target(step: FlowStep, screen: List<TextItem>): TextItem? {
+        val seen = screen.filter { item -> step.area?.let { item.box.center.x in it.left..it.right && item.box.center.y in it.top..it.bottom } ?: true }
+        val query = TextQuery(step.text)
+        return if (step.rowText.isBlank()) query.find(seen) else query.findInRow(seen, TextQuery(step.rowText))
+    }
+
+    /** Lines and positions read from game version 4.0 on a 2720x1224 phone. */
+    @Test
+    fun guidebookRowsMatchTheMobileGame() {
+        val nests = listOf(
+            line(0.198f, 0.379f, "Forgery Challenge"),
+            line(0.478f, 0.295f, "Dust Plains Tacet Discord Nest"), line(0.890f, 0.329f, "Go"),
+            line(0.469f, 0.359f, "Tacet Discords Defeated: 0/48"),
+            line(0.189f, 0.487f, "Boss Challenge"),
+            line(0.498f, 0.498f, "Simulacrum Nexus Tacet Discord Nest"), line(0.901f, 0.535f, "Challenge"),
+            line(0.472f, 0.564f, "Tacet Discords Defeated: 48/48"),
+        )
+        assertEquals(nests[2], target(presetOf("nightmare-nest").steps.first(), nests))
+        assertEquals("a finished nest", null, target(presetOf("nightmare-nest").steps.first(), nests.drop(4)))
+        val travel = presetOf("guidebook-travel").steps.first()
+        assertEquals(nests[2], target(travel.copy(rowText = "Dust Plains Tacet Discord Nest"), nests))
+        // "Challenge" starts a fight, both in the row and in the category menu next to it.
+        assertEquals(null, target(travel.copy(rowText = "Simulacrum Nexus Tacet Discord Nest"), nests))
+    }
+
+    @Test
+    fun menuAndResultTextsMatchTheMobileGame() {
+        val menu = listOf(line(0.624f, 0.277f, "Pioneer"), line(0.626f, 0.315f, "Podcast"), line(0.727f, 0.547f, "Guidebook"))
+        val pass = presetOf("battle-pass").steps
+        assertEquals(menu[1], target(pass.first { it.label == "Pioneer Podcast entry" }, menu))
+        assertEquals("the menu is not the page", null, target(pass.first { it.kind == StepKind.WAIT_TEXT }, menu))
+        val beacon = listOf(line(0.828f, 0.055f, "Resonance Beacon"), line(0.838f, 0.922f, "Fast Travel"))
+        assertEquals(beacon[1], target(presetOf("fast-travel").steps.first(), beacon))
+        val restart = line(0.635f, 0.82f, "Restart")
+        assertEquals(restart, target(presetOf("domain").steps.first { it.label == "Rechallenge" }, listOf(restart)))
+    }
+
     @Test
     fun destructiveStepsAreProvedByAWaitOrCountFirst() {
         val merge = presetOf("merge-echo")

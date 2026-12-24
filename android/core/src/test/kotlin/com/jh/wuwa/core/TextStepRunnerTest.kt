@@ -368,6 +368,21 @@ class TextStepRunnerTest {
         assertEquals("Finished 1 loop", r.message)
     }
 
+    /** Measured on a real phone: one read takes about 1.5 seconds while the game runs. */
+    @Test
+    fun aMatchFirstSeenAtTheTimeLimitStillGetsItsConfirmingRead() {
+        val r = runner(step(StepKind.TAP_TEXT, timeoutMs = 3_000, onTimeout = OnTimeout.SKIP), tail)
+        val decisions = r.drive(0, 6_000) { now ->
+            when {
+                now < 1_500 -> null
+                now < 3_000 -> read(now, emptyList(), captured = 1_500)
+                now < 4_500 -> read(now, claim(), captured = 3_000)
+                else -> read(now, claim(), captured = 4_500)
+            }
+        }
+        assertEquals(1, decisions.count { it is RoutineDecision.Tap })
+    }
+
     @Test
     fun noReadsAtAllStillEndsTheStepWithinABoundedTime() {
         val r = runner(step(StepKind.WAIT_TEXT, timeoutMs = 3_000), tail)

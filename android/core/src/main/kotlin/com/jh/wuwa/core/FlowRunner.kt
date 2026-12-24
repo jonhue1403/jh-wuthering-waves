@@ -123,7 +123,9 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         if (!step.kind.canFail) return false
         val elapsed = nowMs - stepStartedMs
         if (elapsed < step.timeoutMs) return false
-        return !step.kind.reads || reads >= REQUIRED_READS || elapsed >= step.timeoutMs + READ_GRACE_MS
+        // Reads can take over a second each, so one that agrees so far still gets its confirming read.
+        val confirming = matched > 0 || absent > 0
+        return !step.kind.reads || (reads >= REQUIRED_READS && !confirming) || elapsed >= step.timeoutMs + READ_GRACE_MS
     }
 
     /** The step did not get what it was looking for. */

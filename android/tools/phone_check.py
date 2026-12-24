@@ -132,10 +132,12 @@ def text_reader():
 
         import cv2
         from onnxocr.onnx_paddleocr import ONNXPaddleOcr
+
+        logging.disable(logging.WARNING)
+        # The desktop version installs OpenVINO, not onnxruntime. A missing backend shows up only here.
+        engine = ONNXPaddleOcr(use_angle_cls=False, use_gpu=False, use_openvino=True)
     except ImportError:
         return None
-    logging.disable(logging.WARNING)
-    engine = ONNXPaddleOcr(use_angle_cls=False, use_gpu=False)
 
     def read(path):
         image = cv2.imread(str(path))
@@ -203,7 +205,7 @@ def main(argv=None, ask=input):
         shots = [] if options.no_screens else collect(phone, folder, ask)
         read = text_reader() if shots else None
         if shots and read is None:
-            report.append("text: not read, onnxocr is not installed for this Python")
+            report.append("text: not read, the desktop OCR is not installed for this Python")
         for name, path, width, height in shots:
             report += ["", f"[{name}] {width}x{height}"] + (read(path) if read else [])
         log = crashes(phone)

@@ -4,6 +4,8 @@ import ai.onnxruntime.OnnxTensor
 import ai.onnxruntime.OrtEnvironment
 import ai.onnxruntime.OrtSession
 import android.content.Context
+import android.os.SystemClock
+import android.util.Log
 import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.EchoDetector
 import com.jh.wuwa.core.SenseRequest
@@ -49,7 +51,11 @@ internal object Perception {
         worker.execute {
             try {
                 val active = reader ?: createReader(context.applicationContext).also { reader = it }
-                onResult(active.read(frame, request))
+                val started = SystemClock.elapsedRealtime()
+                val result = active.read(frame, request)
+                Log.i("JHWuwaPerception", "text=${request.text} echoes=${request.echoes} lines=${result.text?.items?.size} " +
+                    "ms=${SystemClock.elapsedRealtime() - started}")
+                onResult(result)
             } catch (error: Exception) {
                 onFailure(error.message ?: error.javaClass.simpleName)
             } catch (error: LinkageError) {

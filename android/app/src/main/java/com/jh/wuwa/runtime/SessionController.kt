@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.util.Log
 import com.jh.wuwa.core.AutomationProgram
 import com.jh.wuwa.core.AutomationRunner
 import com.jh.wuwa.core.GesturePlan
@@ -536,6 +537,7 @@ object SessionController {
     }
 
     private fun record(type: String, detail: String) {
+        Log.i("JHWuwaSession", "$type: $detail")
         events.addLast(JSONObject().apply {
             put("elapsedRealtimeMs", SystemClock.elapsedRealtime())
             put("type", type)

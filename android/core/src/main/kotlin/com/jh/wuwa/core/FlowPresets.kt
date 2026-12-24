@@ -43,19 +43,25 @@ object FlowPresets {
     // English stat names are not in the desktop code and may differ in the game.
     private const val START_CHALLENGE = "Start Challenge|挑战开始|挑戰開始|开始挑战|開始挑戰|开启挑战|開啟挑戰"
     private const val CHALLENGE_COMPLETE = "Challenge Complete|Challenge Success|挑战成功|挑戰成功"
-    private const val RECHALLENGE = "Rechallenge|重新挑战|重新挑戰|再次挑战|再次挑戰"
+    private const val RECHALLENGE = "Rechallenge|Restart|重新挑战|重新挑戰|再次挑战|再次挑戰"
     private const val CLAIM = "Claim|Claim Rewards|领取|領取|领取奖励|領取獎勵"
     private const val ABSORB = "Absorb|吸收"
     private const val CONFIRM = "Confirm|确认|確認|确定|確定"
     private const val CONTINUE = "Click anywhere to continue|Click anywhere to close|Click to Continue|" +
         "点击空白处继续|點擊空白處繼續|点击空白处关闭|點擊空白處關閉|点击任意空白处继续|點擊任意空白處繼續"
-    private const val PROCEED = "Proceed|前往"
+    /**
+     * The phone says "Go". Its "Challenge" rows open a team page and start a fight instead of travelling,
+     * so they are left out on purpose.
+     */
+    private const val PROCEED = "Go|Proceed|前往"
     private const val FAST_TRAVEL = "Travel|快速旅行|前往|Proceed"
-    private const val NEST_ROWS = "0/24|0/36|0/48|0/41"
+    private const val NEST_ROWS = "*Defeated: 0/|0/24|0/36|0/48|0/41"
     private const val CLAIM_ALL = "Claim All|Collect All|全部领取|全部領取|一键领取|一鍵領取"
     private const val CONNECT = "Click to Connect|点击连接|點擊連接|點擊連線|点击联线|点击联接"
     private const val START_GAME = "Start Game|开始游戏|进入游戏"
     private const val BATTLE_PASS = "Pioneer Podcast|先约电台|先約電台|先駆ラジオ"
+    /** The phone's menu breaks this name over two lines. */
+    private const val BATTLE_PASS_ENTRY = "$BATTLE_PASS|Podcast"
     private const val ENHANCE_AND_TUNE = "强化并调谐|Enhance and Tune"
     private const val TUNE_RESULT = "调谐成功|点击任意位置返回"
     private const val DONT_SHOW = "不再提示"
@@ -65,6 +71,8 @@ object FlowPresets {
     // Only coarse regions: the phone interface does not place things where the PC one does.
     private val TOP = NormalizedRect(0f, 0f, 1f, 0.5f)
     private val BOTTOM = NormalizedRect(0f, 0.5f, 1f, 1f)
+    /** Right of the Guidebook's category menu, whose entries sit at the height of the rows. */
+    private val GUIDEBOOK_LIST = NormalizedRect(0.34f, 0f, 1f, 1f)
     private val LEFT = NormalizedRect(0f, 0f, 0.5f, 1f)
     private val BOTTOM_RIGHT = NormalizedRect(0.5f, 0.5f, 1f, 1f)
 
@@ -119,9 +127,10 @@ object FlowPresets {
             desktopTask = "NightmareNestTask",
             loops = 1,
             steps = listOf(
-                textTap("Proceed on the nest row", PROCEED, 10_000, rowText = NEST_ROWS),
+                textTap("Go on the nest row", PROCEED, 10_000, area = GUIDEBOOK_LIST, rowText = NEST_ROWS),
                 runFlow("Fast travel to the nest", "fast-travel", OnTimeout.STOP),
-                textWait("Arrive (wait for the level text)", "*Lv.", 60_000),
+                // The level text is too small to read reliably on the phone.
+                FlowStep(StepKind.WAIT_IMAGE, "Arrive: the Menu icon (top right)", timeoutMs = 60_000),
                 FlowStep(StepKind.PERFORM, "Walk to the nest", rotation = "move forward 6000"),
                 textRepeat("Absorb prompt (fight, 3 minutes at most)", ABSORB, COMBAT, 180_000, OnTimeout.SKIP),
                 walkToEcho("Walk to the dropped echo, if any", ABSORB, 60_000),
@@ -132,11 +141,14 @@ object FlowPresets {
             key = "guidebook-travel",
             title = "Guidebook travel",
             description = "Start with the Guidebook open on the list that holds the place you want. " +
-                "Type that place's name in the row text, then the flow taps Proceed on its row and fast travels.",
+                "Type that place's name in the row text, then the flow taps Go on its row and fast travels.",
             desktopTask = "FastTravelTask",
             loops = 1,
             steps = listOf(
-                textTap("Proceed on the chosen row (type the place name)", PROCEED, 10_000, rowText = TO_FILL_IN),
+                textTap(
+                    "Go on the chosen row (type the place name)", PROCEED, 10_000,
+                    area = GUIDEBOOK_LIST, rowText = TO_FILL_IN,
+                ),
                 runFlow("Fast travel", "fast-travel", OnTimeout.STOP),
             ),
         ),
@@ -174,7 +186,7 @@ object FlowPresets {
             loops = 1,
             steps = listOf(
                 tapImage("Menu icon (top right)", 10_000),
-                textTap("Pioneer Podcast entry", BATTLE_PASS, 10_000),
+                textTap("Pioneer Podcast entry", BATTLE_PASS_ENTRY, 10_000),
                 textWait("Battle pass page (must show)", BATTLE_PASS, 10_000),
                 textOptional("Claim reward", CLAIM),
                 textOptional("Close reward popup", CONTINUE),
@@ -183,12 +195,13 @@ object FlowPresets {
         FlowPreset(
             key = "mail-claim",
             title = "Mail: claim all",
-            description = "Start in the open world with the mail envelope icon on screen. " +
+            description = "Start in the open world with the Menu icon on screen. " +
                 "The flow claims only when the Claim All button is shown, and never touches the delete button.",
             desktopTask = "BaseWWTask.claim_mail",
             loops = 1,
             steps = listOf(
-                tapImage("Mail envelope icon", 10_000),
+                tapImage("Menu icon (top right)", 10_000),
+                tapImage("Mail envelope icon (bottom of the menu)", 10_000),
                 textWait("Claim All button (must show)", CLAIM_ALL, 10_000),
                 textTap("Claim All", CLAIM_ALL, 10_000),
                 textOptional("Close reward popup", CONTINUE),

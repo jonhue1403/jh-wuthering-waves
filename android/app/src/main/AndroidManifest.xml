@@ -16,12 +16,13 @@
         android:label="@string/app_name"
         android:supportsRtl="true"
         android:theme="@style/AppTheme">
-        <activity android:name=".CalibrationActivity" android:exported="false" />
-        <activity android:name=".FlowsActivity" android:exported="false" />
-        <activity android:name=".FlowEditActivity" android:exported="false" />
-        <activity android:name=".ControlsActivity" android:exported="false" />
-        <activity android:name=".TouchLabActivity" android:exported="false" />
-        <activity android:name=".MainActivity" android:exported="true">
+        <!-- The game is landscape only, and capture ends when the display turns. -->
+        <activity android:name=".CalibrationActivity" android:exported="false" android:screenOrientation="userLandscape" />
+        <activity android:name=".FlowsActivity" android:exported="false" android:screenOrientation="userLandscape" />
+        <activity android:name=".FlowEditActivity" android:exported="false" android:screenOrientation="userLandscape" />
+        <activity android:name=".ControlsActivity" android:exported="false" android:screenOrientation="userLandscape" />
+        <activity android:name=".TouchLabActivity" android:exported="false" android:screenOrientation="userLandscape" />
+        <activity android:name=".MainActivity" android:exported="true" android:screenOrientation="userLandscape">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />

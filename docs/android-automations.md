@@ -4,8 +4,9 @@ Automations run on the phone alone. A flow is a list of steps that repeats for a
 number of loops. The app reads the screen with the same text recognition models as the
 desktop version, without any internet permission.
 
-**Nothing here has been verified in the real mobile game.** Recognition was tested on
-desktop screenshots. Start with one loop and watch what happens. Kuro Games can ban
+**No flow has been run in the real mobile game yet.** Wording and positions of the map, Guidebook,
+menu, mail and battle pass were checked against game version 4.0 in English on one phone, where
+reading the whole screen took about 1.3 to 1.5 seconds. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
 
 The phone needs Android 8 or newer and a 64-bit ARM processor. The APK is about 95 MB
@@ -13,10 +14,11 @@ because the recognition models are inside.
 
 ## Set up once
 
-1. Install the APK, enable **JH WuWa touch control** in Accessibility, turn the phone to
-   landscape, then tap **Start screen capture** and choose **Entire screen**.
+1. Install the APK, enable **JH WuWa touch control** in Accessibility, then tap
+   **Start screen capture** and choose **Entire screen**. The app stays in landscape like the game.
 2. Open the game with your battle controls visible **and every skill ready**, then return
-   to the app.
+   to the app by tapping its notification. The home and recent-apps screens turn the display
+   to portrait on some phones, which ends the capture.
 3. **Open flows → Set game controls**: pick a control, tap where it is on the image.
    *Joystick pushed fully up* is where your thumb is at full forward tilt.
 
@@ -41,7 +43,7 @@ and what it reads, which is the quickest way to see why a step is waiting.
 | --- | --- | --- |
 | Domain challenge, Tacet Suppression | Forgery, Simulation, Tacet | Controls, the claim button |
 | Boss echo farm | Farm Echo | Controls |
-| Nightmare nest | Nightmare Nest | Controls |
+| Nightmare nest | Nightmare Nest | Controls, the menu icon |
 | Guidebook travel, Fast travel | Fast Travel | The place name |
 | Daily rewards, Mail, Battle pass | Daily Task | Menu icons |
 | Daily routine | Daily Task | Runs the three above; add your farming flow |
@@ -52,6 +54,9 @@ and what it reads, which is the quickest way to see why a step is waiting.
 
 Domain and Tacet flows read your stamina before every claim and stop when it is too low or
 unreadable, so they never reach the offer to refill it.
+
+Guidebook travel works for rows with a **Go** button. A **Challenge** button opens a team page and
+starts a fight, so the flow leaves those rows alone.
 
 Not available: overworld hunt and map farming (they need the phone's own minimap), the
 weekly Garden (icons only), cultivation planning, changing an echo's main stat, reviving
