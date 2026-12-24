@@ -37,7 +37,12 @@ data class FlowPreset(
 
 object FlowPresets {
     private const val WALK = "move forward 1000"
-    private const val COMBAT = "attack*4, skill?, attack*4, echo?, liberation?, char2, attack*4, char3, attack*4, skill?"
+    /**
+     * No "press only when ready": the phone draws other icons for every character, so a learned look fits
+     * only one of them, and a press on cooldown does nothing. It ends on slot 1 to repeat in team order.
+     */
+    private const val COMBAT = "attack*4, skill, attack*4, echo, liberation, char2, attack*4, skill, liberation, " +
+        "char3, attack*4, skill, liberation, char1"
 
     // Words from the desktop task regular expressions. "Enhance and Tune", "Start Game" and the
     // English stat names are not in the desktop code and may differ in the game.
@@ -244,7 +249,7 @@ object FlowPresets {
                 FlowStep(
                     StepKind.PERFORM,
                     "Combat controls (run once)",
-                    rotation = "attack*4, skill?, attack*4, echo?, liberation?",
+                    rotation = "attack*4, skill, attack*4, echo, liberation",
                 ),
             ),
         ),

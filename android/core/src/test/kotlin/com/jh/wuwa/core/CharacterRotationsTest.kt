@@ -122,6 +122,15 @@ class CharacterRotationsTest {
         Rotation.parse(team)
     }
 
+    /** Every character has different icons on the phone, so one learned look cannot serve a team. */
+    @Test
+    fun onlyASingleCharacterPressesByTheLearnedReadyLook() {
+        val members = CharacterRotations.all.filter { "?" in it.rotation }.take(3)
+        assertTrue("?" in CharacterRotations.team(members.take(1)))
+        assertTrue("?" !in CharacterRotations.team(members))
+        assertTrue(FlowPresets.all.flatMap { it.steps }.none { "?" in it.rotation })
+    }
+
     @Test
     fun teamSizeMustBeOneToThree() {
         val member = CharacterRotations.all.first()

@@ -23,6 +23,10 @@ because the recognition models are inside.
 3. **Open flows → Set game controls**: pick a control, tap where it is on the image.
    *Joystick pushed fully up* is where your thumb is at full forward tilt.
 
+The phone shows only the two characters who are not fighting, and they move up or down after each
+switch. Place *Team slot 1* and *Team slot 2* on the upper portrait and *Team slot 3* on the lower
+one; rotations that switch in the order 2, 3, 1 then reach everyone.
+
 The app also remembers how each button looks while ready. Set the controls again if you
 move them in the game's settings, change your team's icons, or change phone.
 
@@ -90,7 +94,8 @@ attack*4, skill?, char2, wait 300, hold attack 700, move forward 1500, look righ
 ```
 
 - Controls: `attack skill liberation echo dodge jump char1 char2 char3 interact lock`
-- `skill?` presses only while the button looks as it did when you set the controls
+- `skill?` presses only while the button looks as it did when you set the controls. Icons differ
+  per character, so use it only in rotations that never switch
 - `name*4` presses up to 20 times, `hold name 700` holds up to 750 ms
 - `move forward|back|left|right 1500` and `wait 300` take up to 10000 ms
 - `look left|right|up|down 20` turns the camera, `scroll down 30` or `scroll down 30 at 25`

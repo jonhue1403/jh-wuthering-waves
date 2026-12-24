@@ -73,9 +73,13 @@ object CharacterRotations {
         CharacterRotation("Zhezhi", "attack*5, liberation?, skill?, echo?, attack*1"),
     )
 
-    /** One rotation for a team: switch to each slot in turn and play that character's sequence. */
+    /**
+     * One rotation for a team: switch to each slot in turn and play that character's sequence.
+     * A learned ready look fits one character's icons only, so a team presses without that check.
+     */
     fun team(members: List<CharacterRotation>): String {
         require(members.size in 1..3) { "Choose between 1 and 3 characters" }
         return members.mapIndexed { index, member -> "char${index + 1}, wait 200, ${member.rotation}" }.joinToString(", ")
+            .let { if (members.size == 1) it else it.replace("?", "") }
     }
 }

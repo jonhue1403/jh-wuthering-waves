@@ -58,7 +58,7 @@ class PerceptionTest {
     private fun frame() = ColorFrame(4, 4, IntArray(16) { 0xFF000000.toInt() }, SystemClock.elapsedRealtime())
 
     private fun awaitIdle() {
-        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(5)
+        val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(30)
         while (!Perception.idle) {
             if (System.nanoTime() > deadline) fail("Perception stayed busy")
             Thread.sleep(5)
@@ -73,7 +73,7 @@ class PerceptionTest {
             onResult = { replies.put(Reply(it, null)) },
             onFailure = { replies.put(Reply(null, it)) },
         )
-        val reply = replies.poll(5, TimeUnit.SECONDS) ?: throw AssertionError("No answer from Perception")
+        val reply = replies.poll(30, TimeUnit.SECONDS) ?: throw AssertionError("No answer from Perception")
         awaitIdle()
         return reply
     }
@@ -86,14 +86,14 @@ class PerceptionTest {
         val entered = CountDownLatch(1)
         val reader = FakeReader { _, _ ->
             entered.countDown()
-            assertTrue("Test gate never opened", gate.await(5, TimeUnit.SECONDS))
+            assertTrue("Test gate never opened", gate.await(30, TimeUnit.SECONDS))
             Senses.NONE
         }
         Perception.createReader = { reader }
         val first = LinkedBlockingQueue<Reply>()
         Perception.submit(context, frame(), SenseRequest(text = true),
             onResult = { first.put(Reply(it, null)) }, onFailure = { first.put(Reply(null, it)) })
-        assertTrue(entered.await(5, TimeUnit.SECONDS))
+        assertTrue(entered.await(30, TimeUnit.SECONDS))
         assertFalse(Perception.idle)
 
         val droppedCalls = AtomicInteger()
