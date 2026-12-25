@@ -13,8 +13,29 @@ permissions:
   contents: read
   pull-requests: read
 
-engine: copilot
-model: gpt-5.6-luna?effort=medium
+engine:
+  id: copilot
+  version: "1.0.94"
+model: claude-sonnet-5.5
+
+# Keep explicit pricing for the pinned AWF catalog (#1769). Its provider
+# overlay expects USD per token and multiplies by 1,000,000 internally (#1924).
+# https://platform.claude.com/docs/en/models/sonnet-5-5/overview
+models:
+  providers:
+    github-copilot:
+      models:
+        claude-sonnet-5.5:
+          cost:
+            input: "2e-6"
+            output: "1e-5"
+            cache_read: "1e-7"
+            cache_write: "2.5e-6"
+
+sandbox:
+  agent:
+    model-fallback: false
+    token-steering: false
 
 tools:
   github:

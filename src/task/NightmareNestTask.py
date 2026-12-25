@@ -4,7 +4,9 @@ from dataclasses import dataclass
 
 from ok import Logger
 from src.task.BaseCombatTask import BaseCombatTask, CharRevivedException
+from src.task.BaseWWTask import TEAM_SCREEN_FEATURES
 from src.task.WWOneTimeTask import WWOneTimeTask
+from src.task.task_icons import task_icon
 
 logger = Logger.get_logger(__name__)
 TRAVEL_FEATURES = ['fast_travel_custom', 'gray_teleport', 'remove_custom']
@@ -18,6 +20,12 @@ class NestTarget:
 
 
 class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
+    max_nest_deaths = 3
+    max_entry_interactions = 5
+    max_zero_progress_visits = 3
+    max_pickup_teleports = 3
+    # Allow a separate fight for every enemy in the largest supported nest.
+    max_combat_rounds = 48
 
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
@@ -25,6 +33,9 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
         self.trigger_interval = 0.1
         self.target_enemy_time_out = 10
         self.name = "🌙 Nightmare Nest Task"
+        self.icon = task_icon('nightmare')
+        self.group_name = 'Daily Activities'
+        self.group_icon = task_icon('category-daily')
         self.description = "Auto Farm all Nightmare Nest"
         self.support_schedule_task = True
         self.count_re = re.compile(r"(\d{1,2})/(\d{1,2})")
@@ -32,6 +43,7 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
         self._capture_success = False
         self._capture_mode = False
         self._unreachable_nests = set()
+        self._nest_deaths = {}
         self._nest_tab_of_current_nest = 'go_nest'
         self.default_config.update({'Which to Farm': ['Nightmare Purification', 'Tacet Discord Nest']})
         self.config_type['Which to Farm'] = {'type': "multi_selection",
@@ -41,10 +53,11 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
         self._capture_mode = False
         self._capture_success = False
         self._unreachable_nests.clear()
+        self._nest_deaths.clear()
         WWOneTimeTask.run(self)
         self.ensure_main(time_out=30)
         self._init_queue()
-        self.log_info('opened gray_book_boss')
+        self.log_info(self.tr('opened gray_book_boss'))
         while nest := self.get_nest_to_go():
             self.combat_nest(nest)
         self.ensure_main(time_out=30)
@@ -53,10 +66,11 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
         self._capture_mode = True
         self._capture_success = False
         self._unreachable_nests.clear()
+        self._nest_deaths.clear()
         WWOneTimeTask.run(self)
         self.ensure_main(time_out=30)
         self._init_queue()
-        self.log_info('opened gray_book_boss')
+        self.log_info(self.tr('opened gray_book_boss'))
         while nest := self.get_nest_to_go():
             self.combat_nest(nest)
             if self._capture_success:
@@ -80,9 +94,9 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
     def combat_nest(self, nest):
         target_box = nest.box if isinstance(nest, NestTarget) else nest
         self.click(target_box, after_sleep=2)
-        feature = self.wait_feature(['fast_travel_custom', 'gray_teleport', 'remove_custom', 'team_close'], time_out=10,
-                                    settle_time=0.5, raise_if_not_found=True)
-        is_team = feature.name == 'team_close'
+        feature = self.wait_feature(['fast_travel_custom', 'gray_teleport', 'remove_custom', *TEAM_SCREEN_FEATURES],
+                                    time_out=10, settle_time=0.5, raise_if_not_found=True)
+        is_team = feature.name in TEAM_SCREEN_FEATURES
         if is_team:
             self.click_team_challenge()
             self.wait_in_team_and_world(time_out=120)
@@ -90,23 +104,38 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
             if not self._travel_to_nest_or_skip(nest):
                 return
             self.sleep(1)
-            while self.find_f_with_text():
+            for _ in range(self.max_entry_interactions):
+                if not self.find_f_with_text():
+                    break
                 self.send_key('f', after_sleep=1)
                 self.wait_in_team_and_world(time_out=40, raise_if_not_found=False)
+            else:
+                if self.find_f_with_text():
+                    self._skip_stalled_nest(nest)
+                    return
             self.sleep(2)
             self.run_until(self.in_combat, 'w', time_out=10, running=False, target=True)
         wait_combat_time = 10
-        while True:
+        pickup_teleports = 0
+        for _ in range(self.max_combat_rounds):
             try:
                 need_find = self.combat_once(wait_combat_time=wait_combat_time, target=True,
                                              raise_if_not_found=False)
             except CharRevivedException:
-                self.log_info('nightmare nest: death recovered, re-enter from F2 book')
+                if isinstance(nest, NestTarget):
+                    deaths = self._nest_deaths.get(nest.cache_key, 0) + 1
+                    self._nest_deaths[nest.cache_key] = deaths
+                    if deaths >= self.max_nest_deaths:
+                        self._unreachable_nests.add(nest.cache_key)
+                        self.log_info(self.tr('nightmare nest: died {deaths} times, skip this run: {cache_key}').format(deaths=deaths, cache_key=nest.cache_key),
+                                      notify=True)
+                        return
+                self.log_info(self.tr('nightmare nest: death recovered, re-enter from F2 book'))
                 return
             captured_early = False
             if self._capture_mode:
                 if self._capture_success or self.wait_until(self.has_echo_notification, time_out=3):
-                    self.log_info("Captured echo during combat, skipping search.")
+                    self.log_info(self.tr('Captured echo during combat, skipping search.'))
                     captured_early = True
             if not captured_early:
                 self.sleep(3)
@@ -114,8 +143,12 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
                     dropped = self.yolo_find_echo(turn=True, use_color=False, time_out=30)[0]
                     logger.info(f'farm echo yolo find {dropped}')
                     if not dropped and not is_team:
+                        if pickup_teleports >= self.max_pickup_teleports:
+                            self._skip_stalled_nest(nest)
+                            return
+                        pickup_teleports += 1
                         # 保底：没有收取到声骸时，重新打开图鉴传送回当前聚落（传送点面朝金色声骸群），再搜索一次
-                        self.log_info('no echo collected, re-teleport to current nest as fallback')
+                        self.log_info(self.tr('no echo collected, re-teleport to current nest as fallback'))
                         self.ensure_main(time_out=30)
                         self.openF2Book("gray_book_boss")
                         getattr(self, self._nest_tab_of_current_nest)()
@@ -130,19 +163,26 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
                                 logger.info(f'farm echo yolo find after re-teleport {dropped}')
                             else:
                                 dropped = True
-                                self.log_info('farm echo walk find true after re-teleport')
+                                self.log_info(self.tr('farm echo walk find true after re-teleport'))
                 else:
                     dropped = True
-                    self.log_info(f'farm echo walk find true')
+                    self.log_info(self.tr('farm echo walk find true'))
                 self._capture_success = dropped
             if not self._should_continue_combat_after_pickup():
                 break
-            self.log_info('nightmare nest: combat detected after pickup')
+            self.log_info(self.tr('nightmare nest: combat detected after pickup'))
             wait_combat_time = 1
+        else:
+            self._skip_stalled_nest(nest)
         # 与刷全部一致：退本后再结束 combat_nest，避免还在巢穴内回 Daily/开书
         if is_team:
             self.esc_world_confirm()
         self.sleep(1)
+
+    def _skip_stalled_nest(self, nest):
+        if isinstance(nest, NestTarget):
+            self._unreachable_nests.add(nest.cache_key)
+        self.log_info(self.tr('Nightmare Nest retry limit reached. Skipping this nest for this run.'), notify=True)
 
     def _should_continue_combat_after_pickup(self):
         return not self._capture_mode and self.wait_combat(
@@ -162,9 +202,9 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
 
         if isinstance(nest, NestTarget):
             self._unreachable_nests.add(nest.cache_key)
-            self.log_info(f'nightmare nest unreachable, skip this run: {nest.cache_key}')
+            self.log_info(self.tr('nightmare nest unreachable, skip this run: {cache_key}').format(cache_key=nest.cache_key))
         else:
-            self.log_info('nightmare nest unreachable, skip this run')
+            self.log_info(self.tr('nightmare nest unreachable, skip this run'))
         self.back(after_sleep=1)
         return False
 
@@ -187,10 +227,12 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
             self.queues.pop(0)
 
     def _init_queue(self):
+        self._nest_visits = {}
         quests = self.config.get('Which to Farm') or ['Nightmare Purification', 'Tacet Discord Nest']
         actions = []
         if 'Tacet Discord Nest' in quests:
             actions.append(self.go_nest)
+            actions.append(self.go_nest_scroll)
         if 'Nightmare Purification' in quests:
             actions.append(self.go_nightmare)
             actions.append(self.go_nightmare_scroll)
@@ -198,18 +240,22 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
 
     def go_nightmare(self):
         self.open_boss_book('mengyan')
-        self.log_info('go nightmare')
+        self.log_info(self.tr('go nightmare'))
 
     def go_nightmare_scroll(self):
         self.open_boss_book('mengyan')
         self.click(3737 / 3840, 0.54, after_sleep=1)
-        self.log_info('go nightmare scroll')
+        self.log_info(self.tr('go nightmare scroll'))
 
     def go_nest(self):
         self.open_boss_book('canxiang')
 
+    def go_nest_scroll(self):
+        self.open_boss_book('canxiang')
+        self.click(0.9730, 0.8806, after_sleep=1)
+
     def find_nest(self):
-        counts = self.ocr(0.35, 0.13, 1, 0.96, match=self.count_re)
+        counts = self.ocr(0.35, 0.25, 1, 0.96, match=self.count_re)
         for count_box in counts:
             for match in re.finditer(self.count_re, count_box.name):
                 numerator = match.group(1)
@@ -217,9 +263,16 @@ class NightmareNestTask(WWOneTimeTask, BaseCombatTask):
                 if numerator != denominator and denominator in ['24', '36', '48', '41'] and numerator == '0':
                     cache_key = self._make_nest_cache_key(count_box, denominator)
                     if cache_key in self._unreachable_nests:
-                        self.log_info(f'skip cached unreachable nightmare nest: {cache_key}')
+                        self.log_info(self.tr('skip cached unreachable nightmare nest: {cache_key}').format(cache_key=cache_key))
                         continue
-                    self.log_info(f'{count_box} is not complete')
+                    # A missed fight can return to the book with the same 0/N row
+                    # still eligible and fresh combat/pickup retries.
+                    visits = self._nest_visits.get(cache_key, 0)
+                    if visits >= self.max_zero_progress_visits:
+                        self._skip_stalled_nest(NestTarget(count_box, cache_key))
+                        continue
+                    self._nest_visits[cache_key] = visits + 1
+                    self.log_info(self.tr('{count_box} is not complete').format(count_box=count_box))
                     count_box.x = self.width_of_screen(0.9)
                     count_box.y -= count_box.height * 0.9
                     count_box.height = 1
