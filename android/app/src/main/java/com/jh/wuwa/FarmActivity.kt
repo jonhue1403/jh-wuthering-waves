@@ -187,8 +187,8 @@ class FarmActivity : ShellActivity() {
             addView(Ui.setting(context, "How to fight", if (collecting) "Used when something attacks on the way." else "Rotations from your flows appear here too.", fights))
         })
         details.addView(Ui.label(
-            this, "Start in the open world. The app travels to unlocked beacons and walks in straight lines, so it skips places behind " +
-                "cliffs, water or walls. " + (if (kind == WorldKind.CHEST) "Chests you already opened are gone, and some need a puzzle first. " else "") +
+            this, "Start in the open world. The app travels to unlocked beacons and walks from there. It looks for a way around rocks and " +
+                "cliffs, and skips a place after two or three minutes. " + (if (kind == WorldKind.CHEST) "Chests you already opened are gone, and some need a puzzle first. " else "") +
                 "It never spends Waveplates or Astrite.", 12f, Ui.muted,
         ))
         Ui.gap(details, 16)

@@ -5,10 +5,12 @@ import kotlin.math.floor
 
 /**
  * A colour image for recognition models. Pixels are 0xAARRGGBB; timestamps use elapsed time.
- * [corner] is the bottom left of the same screen in full detail, where the game prints the coordinates.
+ * [corner] is the bottom left of the same screen in full detail, where the game prints the coordinates;
+ * [camera] is what [MinimapCamera] read on that screen.
  */
 class ColorFrame(
     val width: Int, val height: Int, val pixels: IntArray, val capturedAtMs: Long, val corner: ColorFrame? = null,
+    val camera: Double? = null,
 ) {
     init {
         requireFrameDimensions(width, height)

@@ -3,7 +3,7 @@ package com.jh.wuwa.core
 import kotlin.math.abs
 
 /** What the corner of the screen said. Parsed later, because a lost minus sign needs context. */
-data class PositionReading(val text: String, val capturedAtMs: Long)
+data class PositionReading(val text: String, val capturedAtMs: Long, val camera: Double? = null)
 
 /**
  * Reads the player's position from the line the game prints bottom left, such as

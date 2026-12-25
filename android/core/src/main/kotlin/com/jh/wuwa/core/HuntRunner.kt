@@ -123,10 +123,16 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
     private var walkMs = 0L
     private var walkLimitMs = 0L
     private var yaw: Double? = null
+    private var cameraSeen: Double? = null
     private var anchor: Place? = null
     private var stick = 0.0
     private var stickSinceMs = 0L
-    private var bestDistance = Double.MAX_VALUE
+    /** Kept for the whole hunt: the next place may lie behind the same rock. */
+    private val way = WayAround()
+    private var progressAt = Place(0, 0)
+    /** The last few places with their heights, and whether they went up instead of forward. */
+    private val trail = mutableListOf<Triple<Long, Place, Int>>()
+    private var climbing = false
     private var bestHeight = 0
     private var progressMs = 0L
     private var detours = 0
@@ -488,10 +494,12 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         walkLimitMs = WALK_BASE_MS + (here!!.distanceTo(leg!!.camp) * MS_PER_METER).toLong()
         anchor = null
         stickSinceMs = 0
-        bestDistance = Double.MAX_VALUE
+        progressAt = here!!
         bestHeight = height
         progressMs = nowMs
         detours = 0
+        trail.clear()
+        climbing = false
         queue.clear()
         return enter(Phase.WALK, nowMs)
     }
@@ -515,17 +523,17 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         if (distance <= if (collecting) PICK_RADIUS else ARRIVED) return if (collecting) startPick(nowMs) else startSearch(nowMs, false)
         if (nowMs - hereMs > UNREADABLE_MS) return finish("The coordinates disappeared from the screen: ${summary()}")
         if (nowMs - walkMs > walkLimitMs) return giveUp(nowMs)
-        if (moved && (distance < bestDistance - 3 || height > bestHeight + 3)) {
-            if (distance < bestDistance - 3) { bestDistance = distance; detours = 0 }
+        if (moved && (here!!.distanceTo(progressAt) > 4 || height > bestHeight + 1)) {
+            progressAt = here!!
             bestHeight = height
             progressMs = nowMs
         }
         // Progress shows only in readings, which come late and seldom on a hot phone.
+        if (climbing) progressMs = nowMs
         val delay = reading?.let { (nowMs - it.capturedAtMs).coerceIn(0, SLOW_HUD_MS) } ?: 0
         if (queue.isEmpty() && nowMs - progressMs > STUCK_MS + delay) {
             // A chest or an ore is solid, so standing right in front of it looks like being stuck.
             if (collecting && distance <= ARRIVED) return startPick(nowMs)
-            if (detours >= MAX_DETOURS) return giveUp(nowMs)
             detour(detours++)
             progressMs = nowMs
         }
@@ -541,7 +549,8 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         // With late readings the player may be there already; running on would circle around the place.
         val maybeThere = (nowMs - hereSeenMs) / 1000.0 * RUN_SPEED > distance
         if ((close || maybeThere) && !moved) return RoutineDecision.Wait
-        val angle = bearing(here!!, camp) - (yaw ?: 0.0)
+        // On a wall, up is the only way that gets anywhere before the stamina runs out.
+        val angle = if (climbing) 0.0 else bearing(here!!, way.next(here!!, camp)) - (yaw ?: 0.0)
         // Small corrections would only make the direction harder to learn.
         if (anchor == null && stickSinceMs == 0L || (yaw != null || anchor == null) && abs(turn(angle - stick)) > 12) {
             stick = angle
@@ -565,10 +574,24 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         strays = 0
         // A sign may have been lost or found here, and that would look like movement, so learn nothing from it.
         if (place.x xor before.x < 0 || place.y xor before.y < 0) anchor = null
+        // Falling off a wall means it is too high or hangs over, so the next try has to be somewhere else.
+        val fell = climbing && height - seen.third >= FALL
         here = place
         height = seen.third
         hereMs = nowMs
         hereSeenMs = reading.capturedAtMs
+        trail.removeAll { reading.capturedAtMs - it.first > CLIMB_MS }
+        climbing = trail.firstOrNull()?.let { (_, at, low) -> height > low && place.distanceTo(at) <= 2 } ?: false
+        trail += Triple(reading.capturedAtMs, place, height)
+        if (fell) {
+            bestHeight = height
+            leg?.let { way.stuck(place, bearing(place, way.next(place, it.camp))) }
+        }
+        if (reading.camera != null) {
+            seeCamera(reading.camera)
+            anchor = null
+            return true
+        }
         // Results arrive late, so a place seen before the stick turned says nothing about its direction now.
         if (reading.capturedAtMs < stickSinceMs + TURN_MS) return true
         val from = anchor
@@ -580,21 +603,27 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         return true
     }
 
+    /** A road or a building can look like the wedge on the minimap, so a sudden turn must be seen twice. */
+    private fun seeCamera(degrees: Double) {
+        val known = listOfNotNull(yaw?.let { it to 40 }, cameraSeen?.let { it to 15 })
+        if (known.any { (angle, limit) -> abs(turn(degrees - angle)) <= limit }) yaw = turn(degrees)
+        cameraSeen = degrees
+    }
+
     private fun mirrored(place: Place) = Place(abs(place.x), abs(place.y))
 
-    /** Ways around an obstacle, each one wider than the last. */
+    /** Jumps first, for a ledge or a low fence. After that the spot is remembered, and the way leads around it. */
     private fun detour(number: Int) {
-        val ahead = bearing(here!!, leg!!.camp) - (yaw ?: 0.0)
-        fun go(angle: Double, times: Int) = repeat(times) { queue += push(ahead + angle) }
-        // On a wall the attack button lets go; pushing the stick there would only climb sideways.
-        if (number > 0) queue += GesturePresets.tap(layout.point(GameControl.ATTACK))
-        when (number) {
-            0 -> repeat(3) { queue += jump(ahead) }
-            1 -> { go(-80.0, 4); queue += jump(ahead) }
-            2 -> { go(80.0, 8); queue += jump(ahead) }
-            3 -> { go(180.0, 3); go(-90.0, 9) }
-            else -> { go(180.0, 4); go(90.0, 16) }
+        val ahead = bearing(here!!, way.next(here!!, leg!!.camp)) - (yaw ?: 0.0)
+        if (number == 0) {
+            repeat(3) { queue += jump(ahead) }
+            return
         }
+        // On a wall the attack button lets go; pushing the stick there would only climb sideways.
+        queue += GesturePresets.tap(layout.point(GameControl.ATTACK))
+        // Without any movement so far the camera direction is unknown, so just try another side.
+        val facing = yaw ?: return repeat(4) { queue += push(ahead + 100.0 * number) }
+        way.stuck(here!!, ahead + facing)
     }
 
     private fun push(angle: Double, durationMs: Long = PUSH_MS): GesturePlan =
@@ -764,7 +793,7 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         // The same look must show the coordinates, or the text belongs to a menu or a dialogue.
         val reading = senses.position?.takeIf { it.capturedAtMs == text.capturedAtMs && PlayerCoordinates.shown(it.text) } ?: return RoutineDecision.Wait
         PlayerCoordinates.parse(reading.text)?.let { PlayerCoordinates.near(here!!, it.first, it.second) }?.takeIf { it.distanceTo(here!!) <= 10 }?.let { place ->
-            probe?.let { (from, angle) -> if (place.distanceTo(from) >= 2) yaw = turn(bearing(from, place) - angle) }
+            reading.camera?.let(::seeCamera) ?: probe?.let { (from, angle) -> if (place.distanceTo(from) >= 2) yaw = turn(bearing(from, place) - angle) }
             here = place
         }
         probe = null
@@ -915,12 +944,13 @@ class HuntRunner(override val program: HuntProgram, private val startedAtMs: Lon
         const val MAX_AMBUSHES = 4
         const val ARRIVED = 6.0
         const val ENGAGE = 25.0
-        const val WALK_BASE_MS = 45_000L
-        const val MS_PER_METER = 500
-        const val STUCK_MS = 5_000L
+        const val WALK_BASE_MS = 90_000L
+        const val MS_PER_METER = 1_000
+        const val STUCK_MS = 3_000L
+        const val CLIMB_MS = 3_000L
+        const val FALL = 4
         /** Metres per second. */
         const val RUN_SPEED = 4.0
-        const val MAX_DETOURS = 5
 
         const val LOOKS = 6
         const val LOOK = 0.2f

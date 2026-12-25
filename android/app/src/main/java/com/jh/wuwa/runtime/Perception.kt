@@ -56,7 +56,7 @@ internal object Perception {
                 val started = SystemClock.elapsedRealtime()
                 val result = active.read(frame, request)
                 Log.i("JHWuwaPerception", "text=${request.text} echoes=${result.echoes?.boxes?.map { "%.2f,%.2f %.2fx%.2f".format(it.center.x, it.center.y, it.right - it.left, it.bottom - it.top) }} lines=${result.text?.items?.size} " +
-                    "map=${result.map} position=${result.position?.text} " +
+                    "map=${result.map} position=${result.position?.text} camera=${result.position?.camera?.toInt()} " +
                     "enemies=${result.enemies?.bars?.size} low=${result.enemies?.lowHealth} " +
                     "ms=${SystemClock.elapsedRealtime() - started}")
                 onResult(result)
@@ -92,7 +92,7 @@ private class OnnxScreenReader(private val context: Context) : ScreenReader {
         if (request.echoes) echoes.detect(frame) else null,
         request.map?.let { it.locator.read(frame, it.phase) },
         // Without a corner the frame itself is the corner: nothing else was asked for.
-        if (request.position) PositionReading(text.readLine(frame.corner ?: frame), frame.capturedAtMs) else null,
+        if (request.position) (frame.corner ?: frame).let { PositionReading(text.readLine(it), it.capturedAtMs, it.camera) } else null,
         if (request.enemies) HealthBars.find(frame) else null,
     )
 

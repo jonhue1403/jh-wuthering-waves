@@ -117,4 +117,15 @@ class HuntPartsTest {
         assertEquals(8, catalog.likelyMap(Triple(12570, 5363, 403), 906))
         assertEquals(906, catalog.likelyMap(Triple(90, -5010, 403), 906))
     }
+
+    @Test
+    fun theCameraDirectionComesFromTheLighterWedgeOnTheMinimap() {
+        fun look(wedge: Int?) = MinimapCamera.read(1224) { x, y ->
+            val angle = Math.toDegrees(kotlin.math.atan2(x - 300.0, 153.0 - y))
+            val road = if (x in 330..336) 60 else 0
+            90 + road + if (wedge != null && kotlin.math.abs(Math.IEEEremainder(angle - wedge, 360.0)) < 34) 30 else 0
+        }
+        for (wedge in 0 until 360 step 30) assertEquals(0.0, Math.IEEEremainder(look(wedge)!! - wedge, 360.0), 4.0)
+        assertNull(look(null))
+    }
 }

@@ -55,6 +55,17 @@ internal class HuntWorld(
     var onPick: (HuntWorld) -> Unit = {}
     /** From how far health bars show. */
     var barsFrom = 0.0
+    /** How high the ground is. Whoever pushes against a step of more than a metre climbs it at 0.8 m/s, slower at an angle. */
+    var ground: (Double, Double) -> Double = { _, _ -> 0.0 }
+    /** Walls under an overhang end the climb at nine metres. */
+    var overhang: (Double, Double) -> Boolean = { _, _ -> false }
+    var height = 0.0
+    /** How fast the camera turns after the player. */
+    var drift = 0.03
+    var falls = 0
+    private var onWall = 0
+    /** Whether the wedge on the minimap can be read. Without it the direction is learned from walking. */
+    var minimapCamera = false
     var drags = 0; var travels = 0; var backsInWorld = 0; var backs = 0; var switches = 0
     var missingBeacons = false
     /** Real drags overshoot a little, and not the same on every trip. */
@@ -114,7 +125,7 @@ internal class HuntWorld(
                 else MapReading(it.phase, null, 0.0, 0.0, at)
             },
             position = if (request.position) PositionReading(
-                if (mapOpen || hudHidden) "" else print("${floor(x).toInt()},${floor(y).toInt()},333") + " 2026-12-25 08:06:07+8 HD", at,
+                if (mapOpen || hudHidden) "" else print("${floor(x).toInt()},${floor(y).toInt()},${333 + height.toInt()}") + " 2026-12-25 08:06:07+8 HD", at, if (minimapCamera && !mapOpen && !hudHidden) camera + (now / 100 % 5 - 2) * 2 else null,
             ) else null,
             enemies = if (request.enemies) ScreenEnemies(visible().map { bar(it) }, lowHealth, at) else null,
         )
@@ -139,7 +150,10 @@ internal class HuntWorld(
     private fun inReach() = close().takeIf { swingsToBreak <= 0 }
 
     /** Enemies within 30 m and in the half of the world the camera looks at. */
-    private fun visible() = enemies.filter { hypot(it.x - x, it.y - y) in barsFrom..30.0 && abs(side(it)) < 60 }
+    private fun visible() = enemies.filter { enemy ->
+        hypot(enemy.x - x, enemy.y - y) in barsFrom..30.0 && abs(side(enemy)) < 60 &&
+            (0..30).none { blocked(x + (enemy.x - x) * it / 30, y + (enemy.y - y) * it / 30) }
+    }
 
     private fun side(it: Enemy) = HuntAngles.turn(HuntAngles.bearing(x, y, it.x, it.y) - camera)
 
@@ -160,14 +174,22 @@ internal class HuntWorld(
                 val stick = Math.toDegrees(kotlin.math.atan2((to.x - from.x) * 720.0, (from.y - to.y) * 324.0))
                 val step = if (plan.strokes.size > 1) 1.5 else 2.5 * first.durationMs / 600
                 val direction = Math.toRadians(stick + camera)
+                onWall = if (height > ground(x, y) + 0.5) onWall + 1 else 0
+                if (onWall > 60) { height = ground(x, y); onWall = 0; falls++ } // Out of stamina after some 40 seconds.
                 repeat(6) {
                     val nx = x + sin(direction) * step / 6
                     val ny = y - cos(direction) * step / 6
-                    if (!blocked(nx, ny)) { x = nx; y = ny }
+                    val wall = ground(nx, ny) - height
+                    if (height > ground(x, y) + 1 || wall > 1) {
+                        val top = if (overhang(nx, ny)) ground(x, y) + 9 else ground(nx, ny)
+                        height = (height + cos(Math.toRadians(stick)) * step / 6 * 0.2).coerceIn(ground(x, y), top)
+                        if (height >= ground(nx, ny)) { x = nx; y = ny; height = ground(x, y) }
+                    } else if (!blocked(nx, ny)) { x = nx; y = ny; height = ground(x, y) }
                 }
-                camera = HuntAngles.turn(camera + stick.coerceIn(-90.0, 90.0) * 0.03) // It drifts after the player.
+                camera = HuntAngles.turn(camera + stick.coerceIn(-90.0, 90.0) * drift)
             }
             at(GameControl.MINIMAP) -> { mapOpen = true; panX = 0.0; panY = 0.0 }
+            at(GameControl.ATTACK) && height > ground(x, y) + 1 -> { height = ground(x, y); falls++ }
             at(GameControl.ATTACK) && close() != null && swingsToBreak > 0 -> swingsToBreak -= plan.strokes.size
             at(GameControl.ATTACK) -> enemies.filter { hypot(it.x - x, it.y - y) < 12 }.minByOrNull { hypot(it.x - x, it.y - y) }?.let {
                 attacks++

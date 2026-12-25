@@ -53,9 +53,13 @@ never spends Waveplates or Astrite.
 
 Limits:
 
-- It walks in straight lines, with a few tries around obstacles, so it does best with mobs and plants in open
-  fields. Places behind cliffs, water or walls are skipped and counted as *not reached*. Places the map marks as
-  underground or indoors are left out, but not all of them are marked. It does not glide, climb on purpose or enter caves.
+- It cannot see the ground ahead. It walks straight, remembers where it got stuck or fell off a wall, and then tries
+  another way around, for about two to three minutes per place. Cliffs are climbed as far as the stamina lasts; a rock
+  that hangs over cannot be. A character in a flying form is hard to steer. Places it does not get to are counted as
+  *not reached*. Places the map marks as underground or indoors are left out, but not all of them are marked. It does
+  not glide or enter caves.
+- It reads the camera direction from the lighter wedge on the minimap. That was measured on a 2720x1224 screen; where it
+  cannot be read, the direction is learned from walking, which is slower around obstacles.
 - A beacon you have not unlocked is skipped. Change maps yourself; it stays on one map.
 - Some places start a timed event when you walk in. The app fights back, but a hard one can defeat the team. It then
   stops without touching anything, and the game revives you for free.
@@ -77,6 +81,9 @@ Results on one phone (December 2026, game version 4.0, English):
 | Boomie Zoomie, two more runs in rocky country | 0 cleared, 3 not reached (rock walls and water); both ended early because the coordinates were not followed or not readable |
 | Thundstaff Outcast, 1 place | 1 cleared |
 | Vanguard Junrock, 10 places with fast travel | 5 cleared, 2 empty, 3 not reached; 2 echoes picked up, in 12 and 4 seconds |
+| The same again, minutes later | 2 cleared, 6 empty, 2 not reached |
+| The same with the way around obstacles | 1 cleared, 9 empty, none not reached; most mobs had not come back yet. The first 3 places were reached on foot, 2 of them missed before. At the other 7 a character was in a flying form, which made it easier |
+| Three more starts, ended early | one ended when a level 120 elite next to a place defeated the team, two were stopped by hand. On foot, a place behind overhanging rock was reached in 1 of 3 tries; the others on the way were all reached |
 | Pilgrim's Shell and Devotee's Flesh, 3 places each | none cleared: cliffs, a temple with several floors, sewers |
 | Butterfruit, 3 places | 3 collected |
 | Luminous Calendula, 3 places | 2 places counted (3 plants picked), then stopped by a bug that is now fixed |

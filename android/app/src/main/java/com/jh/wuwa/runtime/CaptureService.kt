@@ -31,6 +31,7 @@ import android.view.Display
 import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.Downscale
 import com.jh.wuwa.core.GrayFrame
+import com.jh.wuwa.core.MinimapCamera
 import java.nio.ByteOrder
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -257,7 +258,11 @@ class CaptureService : Service() {
             (0xff shl 24) or ((buffer.get(at).toInt() and 0xff) shl 16) or
                 ((buffer.get(at + 1).toInt() and 0xff) shl 8) or (buffer.get(at + 2).toInt() and 0xff)
         }
-        return ColorFrame(width, height, pixels, capturedAtMs)
+        val camera = MinimapCamera.read(geometry.height) { x, y ->
+            val at = y * plane.rowStride + x * plane.pixelStride
+            (77 * (buffer.get(at).toInt() and 0xff) + 150 * (buffer.get(at + 1).toInt() and 0xff) + 29 * (buffer.get(at + 2).toInt() and 0xff)) shr 8
+        }
+        return ColorFrame(width, height, pixels, capturedAtMs, camera = camera)
     }
 
     private fun registerInterruptionListeners() {

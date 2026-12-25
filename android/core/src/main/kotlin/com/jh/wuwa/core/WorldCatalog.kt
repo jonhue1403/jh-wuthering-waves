@@ -62,7 +62,7 @@ data class Leg(val camp: Place, val beacon: Place?)
 
 object HuntPlanner {
     const val CAMP_RADIUS = 20.0
-    /** Longer walks rarely end at the mob, because the way there is a straight line. */
+    /** Longer walks rarely end at the mob, because nothing shows what is in between. */
     const val MAX_WALK = 600.0
     private const val WALK_SPEED = 2.0
     private const val TRAVEL_SECONDS = 25.0
