@@ -5,7 +5,7 @@ number of loops. The app reads the screen with the same text recognition models 
 desktop version, without any internet permission.
 
 **Only these have been run in the real mobile game**, on one phone with game version 4.0 in
-English: Fast travel, Daily rewards, and the fight of Boss echo farm in a Tactical Hologram (won in
+English: Fast travel, Daily rewards, Map position check, and the fight of Boss echo farm in a Tactical Hologram (won in
 19 seconds; that arena has no echo and no Restart button, so those steps are untested). Reading a whole screen takes that phone 1.3
 to 3.5 seconds, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
@@ -97,8 +97,11 @@ can then also skip the steps that depend on it. Nothing is ever tapped twice in 
 
 The step compares the minimap with one picture of the full map, so it knows your position only while
 you stay inside that picture. On screenshots from one phone, taken at five places in two areas, it was
-within 15 of 2,720 pixels each time and refused every wrong place. **The step itself has not run on a
-phone yet.** It is the first part of map farming; walking a path is not built.
+within 15 of 2,720 pixels each time and refused every wrong place. In the real game on that phone the
+step found the position in all 31 looks during three short walks, and its moves agreed with the game's own
+coordinates to about one map pixel (2.5 m). Learning the map took 18 seconds, then each look took about
+2 seconds. Other map zooms, caves and maps with floors are untested. It is the first part of map farming;
+walking a path is not built.
 
 ## Rotations
 
