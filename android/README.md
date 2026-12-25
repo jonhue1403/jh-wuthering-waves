@@ -6,8 +6,9 @@ cloud service is needed during a session.
 
 This version includes a touch lab, a single visual tap routine, and **Automations**:
 multi-step flows with loops, on-device text recognition, combat rotations and starters
-modelled on the desktop tasks. You place the controls and some images on your own phone.
-**No flow has been verified in the real game yet.** See the
+modelled on the desktop tasks. **Farming** hunts mobs and collects plants, ores and chests in the open
+world. You place the controls and some images on your own phone. Only some of this has been run in the
+real game; the guide says which. See the
 [Automations guide](../docs/android-automations.md).
 
 ## Try it
@@ -20,7 +21,7 @@ modelled on the desktop tasks. You place the controls and some images on your ow
 5. Open **Touch lab**. Try **Tap**, **Swipe**, **2 fingers**, then **Run 3 visual
    taps**. Check the target counter, movement events and maximum finger count.
 6. To test a game button, open the game, show the desired menu, return here, and
-   choose **Calibrate from game image**. Drag around its distinctive text/icon.
+   choose **Calibrate from game image** under **Settings**. Drag around its distinctive text/icon.
 7. Save the calibration, keep maximum taps at **1**, and run it. Check the result
    in the game before increasing the limit.
 

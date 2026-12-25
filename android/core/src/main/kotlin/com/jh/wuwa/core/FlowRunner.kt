@@ -231,7 +231,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private fun observeText(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision? {
         val text = senses.text
         if (text == null || text.capturedAtMs <= lastTextMs || text.capturedAtMs <= evidenceAfterMs ||
-            nowMs - text.capturedAtMs !in 0..MAX_TEXT_AGE_MS || text.area != step.area
+            nowMs - text.capturedAtMs !in 0..(if (step.kind == StepKind.WALK_TO_ECHO) MAX_ECHO_AGE_MS else MAX_TEXT_AGE_MS) || text.area != step.area
         ) {
             if (!firstReadSeen) {
                 // The first read also loads the models; do not charge that to the step.
@@ -348,7 +348,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private fun steer(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision {
         val echoes = senses.echoes
         if (matched > 0 || echoes == null || echoes.capturedAtMs <= lastEchoMs ||
-            echoes.capturedAtMs <= evidenceAfterMs || nowMs - echoes.capturedAtMs !in 0..MAX_TEXT_AGE_MS
+            echoes.capturedAtMs <= evidenceAfterMs || nowMs - echoes.capturedAtMs !in 0..MAX_ECHO_AGE_MS
         ) return RoutineDecision.Wait
         lastEchoMs = echoes.capturedAtMs
         val layout = requireNotNull(program.layout)
@@ -478,6 +478,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         const val DISAPPEAR_MARGIN = 0.10
         const val READY_THRESHOLD = 0.85
         const val MAX_TEXT_AGE_MS = 5_000L
+        /** A hot phone needs over five seconds, and the character stands still meanwhile. */
+        const val MAX_ECHO_AGE_MS = 10_000L
         const val READ_GRACE_MS = 10_000L
         const val MODEL_LOAD_GRACE_MS = 30_000L
         const val NEAR = 0.04f

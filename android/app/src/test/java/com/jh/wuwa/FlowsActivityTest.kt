@@ -35,7 +35,7 @@ class FlowsActivityTest : IsolatedAndroidTest() {
             val activity = controller.get()
             assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
             val texts = activityTexts(activity)
-            listOf("Automations", "SESSION", "Game controls", "Your flows", "Starters", "Backup").forEach {
+            listOf("Enable touch control", "Steps", "Game controls", "Your flows", "Starters").forEach {
                 assertTrue("Missing section $it", texts.contains(it))
             }
             assertTrue(texts.contains("Export flows"))

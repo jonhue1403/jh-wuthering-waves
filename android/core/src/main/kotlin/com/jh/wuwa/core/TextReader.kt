@@ -19,7 +19,7 @@ class TextReader(
     private val characters = listOf("") + dictionary + " "
 
     fun read(frame: ColorFrame, area: NormalizedRect? = null): ScreenText {
-        val items = detect(frame)
+        val items = detect(frame, area)
             .filter { box ->
                 val x = (box.left + box.right) / 2f / frame.width
                 val y = (box.top + box.bottom) / 2f / frame.height
@@ -30,16 +30,28 @@ class TextReader(
         return ScreenText(items, frame.capturedAtMs, area)
     }
 
+    /** Reads an image that holds exactly one line of text, without searching for it. */
+    fun readLine(line: ColorFrame): String =
+        recognize(line, PixelBox(0, 0, line.width, line.height))?.text.orEmpty()
+
     private class PixelBox(val left: Int, val top: Int, val right: Int, val bottom: Int)
 
-    private fun detect(frame: ColorFrame): List<PixelBox> {
+    /**
+     * Searches only [area] and a margin around it, which is several times faster.
+     * ponytail: a sentence that sticks out further than the margin is cut; labels and numbers are not.
+     */
+    private fun detect(frame: ColorFrame, area: NormalizedRect?): List<PixelBox> {
+        val left = ((area?.left ?: 0f) - MARGIN).coerceAtLeast(0f).times(frame.width).toInt()
+        val top = ((area?.top ?: 0f) - MARGIN).coerceAtLeast(0f).times(frame.height).toInt()
+        val cropWidth = ((area?.right ?: 1f) + MARGIN).coerceAtMost(1f).times(frame.width).toInt() - left
+        val cropHeight = ((area?.bottom ?: 1f) + MARGIN).coerceAtMost(1f).times(frame.height).toInt() - top
         val ratio = min(1f, MAX_SIDE / max(frame.width, frame.height).toFloat())
-        val width = multipleOf32(frame.width * ratio)
-        val height = multipleOf32(frame.height * ratio)
+        val width = multipleOf32(cropWidth * ratio)
+        val height = multipleOf32(cropHeight * ratio)
         val plane = width * height
         val input = FloatArray(plane * 3)
         // The models were trained on BGR images normalised with these per-channel values.
-        CropSampler(frame, 0, 0, frame.width, frame.height, width, height).forEach { x, y, red, green, blue ->
+        CropSampler(frame, left, top, cropWidth, cropHeight, width, height).forEach { x, y, red, green, blue ->
             val index = y * width + x
             input[index] = (blue / 255f - 0.485f) / 0.229f
             input[plane + index] = (green / 255f - 0.456f) / 0.224f
@@ -47,7 +59,8 @@ class TextReader(
         }
         val output = detector.run(input, longArrayOf(1, 3, height.toLong(), width.toLong()))
         check(output.data.size == plane) { "Unexpected text detector output" }
-        return textRegions(output.data, width, height, frame.width, frame.height)
+        return textRegions(output.data, width, height, cropWidth, cropHeight)
+            .map { PixelBox(it.left + left, it.top + top, it.right + left, it.bottom + top) }
     }
 
     private fun textRegions(map: FloatArray, width: Int, height: Int, outWidth: Int, outHeight: Int): List<PixelBox> {
@@ -144,6 +157,7 @@ class TextReader(
 
     private companion object {
         const val MAX_SIDE = 960
+        const val MARGIN = 0.1f
         const val PIXEL_THRESHOLD = 0.3f
         const val BOX_THRESHOLD = 0.5
         const val UNCLIP_RATIO = 1.6f

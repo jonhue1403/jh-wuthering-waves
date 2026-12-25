@@ -2,12 +2,13 @@
 
 Automations run on the phone alone. A flow is a list of steps that repeats for a set
 number of loops. The app reads the screen with the same text recognition models as the
-desktop version, without any internet permission.
+desktop version, without any internet permission. **Farming** finds mobs, plants, ores and chests in
+the open world and farms them.
 
 **Only these have been run in the real mobile game**, on one phone with game version 4.0 in
-English: Fast travel, Daily rewards, Map position check, and the fight of Boss echo farm in a Tactical Hologram (won in
+English: Farming (see its results below), Fast travel, Daily rewards, Map position check, and the fight of Boss echo farm in a Tactical Hologram (won in
 19 seconds; that arena has no echo and no Restart button, so those steps are untested). Reading a whole screen takes that phone 1.3
-to 3.5 seconds, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
+to 3.5 seconds and a part of it about half a second, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
 
 The phone needs Android 8 or newer and a 64-bit ARM processor. The APK is about 95 MB
@@ -21,27 +22,78 @@ because the recognition models are inside.
    to the app by tapping its notification. The home and recent-apps screens turn the display
    to portrait on some phones, which ends the capture. Be quick: some
    phones close the game after about 20 seconds in the background.
-3. **Open flows → Set game controls**: pick a control, tap where it is on the image.
+3. Tap **Controls** in the menu on the left: pick a control, tap where it is on the image.
    *Joystick pushed fully up* is where your thumb is at full forward tilt.
 
 The phone shows only the two characters who are not fighting, and they move up or down after each
 switch. Place *Team slot 1* and *Team slot 2* on the upper portrait and *Team slot 3* on the lower
 one; rotations that switch in the order 2, 3, 1 then reach everyone.
 
-*Minimap* belongs on the exact centre of the round map, where the yellow arrow is. Only the map step
-needs it.
+*Minimap* belongs on the exact centre of the round map, where the yellow arrow is. Farming and the map
+step need it.
 
 The app also remembers how each button looks while ready. Set the controls again if you
 move them in the game's settings, change your team's icons, or change phone.
 
+## Farming: mobs, plants, ores and chests
+
+1. In the open world, return to the app and open **Farming**. It reads your coordinates from the corner of
+   the game, picks the map you are on, and sorts the list by distance.
+2. Choose **Mobs**, **Plants & ores** or **Chests**, then tap a picture. Search works in English and Chinese.
+3. Set how many places to visit and how to fight, tap **Start hunting** or **Start collecting**, and confirm.
+
+The app opens the full map, fast travels to the unlocked beacon closest to a place, walks there, and fights
+and picks up the echo, or taps the button with the item's name. Then it goes on to the next place. When it
+stops, the line at the top says how many places worked; tap it to read all of it.
+
+It checks every step against the coordinates the game prints, and touches nothing while they are
+hidden by a menu or a dialogue. It needs the joystick, *Minimap*, *Normal attack* and your rotation's controls.
+If a character runs low on health it switches, then travels to a beacon to heal. It stops after an hour, and it
+never spends Waveplates or Astrite.
+
+Limits:
+
+- It walks in straight lines, with a few tries around obstacles, so it does best with mobs and plants in open
+  fields. Places behind cliffs, water or walls are skipped and counted as *not reached*. Places the map marks as
+  underground or indoors are left out, but not all of them are marked. It does not glide, climb on purpose or enter caves.
+- A beacon you have not unlocked is skipped. Change maps yourself; it stays on one map.
+- Some places start a timed event when you walk in. The app fights back, but a hard one can defeat the team. It then
+  stops without touching anything, and the game revives you for free.
+- A hot phone reads the screen slowly, which makes everything slower. Recording the screen at the same time makes it worse.
+- Over pale grass or sand the game's small coordinates can be unreadable. After 15 seconds the hunt stops, because it cannot
+  tell that from a menu. Walk a few steps and start again.
+- If the hunt stops while the full map is open, close the map before you start again.
+- Opened chests do not come back, and the app cannot know which ones you opened, so expect *not there*.
+  Chests that players marked as needing a challenge, a quest or a mech are left out.
+- Places and pictures come from Kuro Games' public interactive map (December 2026) and belong to them. Rebuild
+  them with `python android/tools/build_world.py` after a game update.
+
+Results on one phone (December 2026, game version 4.0, English):
+
+| Tried | Result |
+| --- | --- |
+| Boomie Zoomie, 3 places with fast travel | 2 cleared, 1 not reached (inside a building) |
+| Boomie Zoomie from 15 km away, across the sea | first misses of the beacon led to a fix, then it arrived and cleared 1; the run then stood still looking for the echo, which is also fixed |
+| Boomie Zoomie, two more runs in rocky country | 0 cleared, 3 not reached (rock walls and water); both ended early because the coordinates were not followed or not readable |
+| Thundstaff Outcast, 1 place | 1 cleared |
+| Pilgrim's Shell and Devotee's Flesh, 3 places each | none cleared: cliffs, a temple with several floors, sewers |
+| Butterfruit, 3 places | 3 collected |
+| Luminous Calendula, 3 places | 2 places counted (3 plants picked), then stopped by a bug that is now fixed |
+| Stone Rose, 3 places with fast travel | 3 collected |
+| Amber Halite (an ore) | broken and picked up, then the run was stopped during an attack |
+| Basic Supply Chest, two trips | none opened: places in town buildings, or the chest was gone |
+
+Not seen working on a phone: opening a chest, picking up an echo after a hunt (it found a dropped echo and turned to it,
+but the reading was too slow; that is changed since, and not tried again), and the portrait layout.
+
 ## Set up a flow
 
-1. Tap **Add** on a starter, then **Edit** on the new flow.
+1. On **Tasks**, choose a starter and tap **Add**, then **Edit**.
 2. Text steps are already filled in for English and Chinese. If your game words something
    differently, change the text; separate alternatives with `|`.
 3. For steps that need an image, show that screen in the game, return, and tap **Select
    image**. Drag a tight box around distinctive text or an icon.
-4. When the list shows **Ready to run**, set loops to 1 and tap **Run**.
+4. When the flow shows **Ready to run**, set loops to 1 and tap **Run**.
 
 Stop from the notification, or by leaving the game. The status line shows the current step
 and what it reads, which is the quickest way to see why a step is waiting.
@@ -68,7 +120,7 @@ unreadable, so they never reach the offer to refill it.
 Guidebook travel works for rows with a **Go** button. A **Challenge** button opens a team page and
 starts a fight, so the flow leaves those rows alone.
 
-Not available: overworld hunt and map farming (they need the phone's own minimap), the
+Not available as flows: overworld hunt and map farming (use **Farming**), the
 weekly Garden (icons only), cultivation planning, changing an echo's main stat, reviving
 after death, and combat that reacts to energy or forte gauges.
 
@@ -100,8 +152,8 @@ you stay inside that picture. On screenshots from one phone, taken at five place
 within 15 of 2,720 pixels each time and refused every wrong place. In the real game on that phone the
 step found the position in all 31 looks during three short walks, and its moves agreed with the game's own
 coordinates to about one map pixel (2.5 m). Learning the map took 18 seconds, then each look took about
-2 seconds. Other map zooms, caves and maps with floors are untested. It is the first part of map farming;
-walking a path is not built.
+2 seconds. Other map zooms, caves and maps with floors are untested. Farming
+uses the printed coordinates instead.
 
 ## Rotations
 

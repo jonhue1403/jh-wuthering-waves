@@ -30,7 +30,7 @@ class ActivityLifecycleTest : IsolatedAndroidTest() {
         try {
             val activity = controller.get()
             assertEquals(Configuration.ORIENTATION_PORTRAIT, activity.resources.configuration.orientation)
-            assertTrue(activityTexts(activity).contains("Run on your phone"))
+            assertTrue(activityTexts(activity).contains("Settings"))
             SessionController.stopRoutine("Visible session update")
             shadowOf(Looper.getMainLooper()).idle()
             assertTrue(activityTexts(activity).contains("Visible session update"))

@@ -2,7 +2,6 @@ package com.jh.wuwa
 
 import android.app.Activity
 import android.content.Context
-import android.content.res.ColorStateList
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Canvas
@@ -198,8 +197,8 @@ class ControlsActivity : Activity() {
         listButtons.forEach { (control, button) ->
             val isSelected = control == selected
             button.text = if (control in placed) "${control.title} (placed)" else control.title
-            button.setTextColor(if (isSelected) Ui.background else Ui.text)
-            button.backgroundTintList = ColorStateList.valueOf(if (isSelected) Ui.accent else Ui.border)
+            button.setTextColor(Ui.text)
+            button.background = Ui.touchable(this, if (isSelected) Ui.primary else Ui.raised, stroke = Ui.border)
         }
         clearButton?.isEnabled = selected?.let { it in placed } == true
         val total = GameControl.entries.size

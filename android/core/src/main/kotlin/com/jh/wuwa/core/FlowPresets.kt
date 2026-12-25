@@ -41,7 +41,7 @@ object FlowPresets {
      * No "press only when ready": the phone draws other icons for every character, so a learned look fits
      * only one of them, and a press on cooldown does nothing. It ends on slot 1 to repeat in team order.
      */
-    private const val COMBAT = "attack*4, skill, attack*4, echo, liberation, char2, attack*4, skill, liberation, " +
+    const val COMBAT = "attack*4, skill, attack*4, echo, liberation, char2, attack*4, skill, liberation, " +
         "char3, attack*4, skill, liberation, char1"
 
     // Words from the desktop task regular expressions. "Enhance and Tune", "Start Game" and the
@@ -413,6 +413,15 @@ object FlowPresets {
         text = query,
         timeoutMs = timeoutMs,
         onTimeout = onTimeout,
+    )
+
+    /** Used by [HuntProgram] once an echo is in sight. */
+    internal fun pickUpEcho(targetPackage: String) = Flow(
+        "hunt-pick-up", "Pick up the echo", targetPackage,
+        listOf(
+            walkToEcho("Walk to the dropped echo", ABSORB, 60_000),
+            textTap("Absorb prompt", ABSORB, 10_000).copy(onTimeout = OnTimeout.SKIP),
+        ).map { it.copy(area = HuntProgram.PROMPT_AREA) }, // The whole screen took eight seconds on a hot phone.
     )
 
     private fun walkToEcho(label: String, query: String, timeoutMs: Long) = FlowStep(

@@ -8,6 +8,8 @@ import android.os.SystemClock
 import android.util.Log
 import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.EchoDetector
+import com.jh.wuwa.core.HealthBars
+import com.jh.wuwa.core.PositionReading
 import com.jh.wuwa.core.SenseRequest
 import com.jh.wuwa.core.Senses
 import com.jh.wuwa.core.Tensor
@@ -54,7 +56,8 @@ internal object Perception {
                 val started = SystemClock.elapsedRealtime()
                 val result = active.read(frame, request)
                 Log.i("JHWuwaPerception", "text=${request.text} echoes=${request.echoes} lines=${result.text?.items?.size} " +
-                    "map=${result.map} " +
+                    "map=${result.map} position=${result.position?.text} " +
+                    "enemies=${result.enemies?.bars?.size} low=${result.enemies?.lowHealth} " +
                     "ms=${SystemClock.elapsedRealtime() - started}")
                 onResult(result)
             } catch (error: Exception) {
@@ -88,6 +91,9 @@ private class OnnxScreenReader(private val context: Context) : ScreenReader {
         if (request.text) text.read(frame, request.area) else null,
         if (request.echoes) echoes.detect(frame) else null,
         request.map?.let { it.locator.read(frame, it.phase) },
+        // Without a corner the frame itself is the corner: nothing else was asked for.
+        if (request.position) PositionReading(text.readLine(frame.corner ?: frame), frame.capturedAtMs) else null,
+        if (request.enemies) HealthBars.find(frame) else null,
     )
 
     private fun load(asset: String): TensorModel {

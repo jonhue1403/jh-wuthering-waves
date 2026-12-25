@@ -1,6 +1,8 @@
 package com.jh.wuwa.core
 
+import kotlin.math.cos
 import kotlin.math.hypot
+import kotlin.math.sin
 
 /**
  * The touch controls a player can place freely in the mobile HUD settings, so
@@ -52,14 +54,20 @@ data class ControlLayout(
         requireNotNull(points[control]) { "Set the position of \"${control.title}\" first" }
 
     /** Pushes the stick by its learned pixel radius, so sideways works on wide screens. */
-    fun stickTarget(direction: MoveDirection): NormalizedPoint {
+    fun stickTarget(direction: MoveDirection): NormalizedPoint = stickTarget(direction.right, direction.down)
+
+    /** Full tilt at an angle in degrees: 0 is up, 90 is right. */
+    fun stickTarget(degrees: Double): NormalizedPoint =
+        stickTarget(sin(Math.toRadians(degrees)).toFloat(), -cos(Math.toRadians(degrees)).toFloat())
+
+    private fun stickTarget(right: Float, down: Float): NormalizedPoint {
         val center = point(GameControl.STICK_CENTER)
         val edge = point(GameControl.STICK_EDGE)
         val radius = hypot((edge.x - center.x) * frameWidth, (edge.y - center.y) * frameHeight)
         require(radius >= 4f) { "The joystick centre and its pushed position are too close together" }
         return NormalizedPoint(
-            (center.x + direction.right * radius / frameWidth).coerceIn(0f, 1f),
-            (center.y + direction.down * radius / frameHeight).coerceIn(0f, 1f),
+            (center.x + right * radius / frameWidth).coerceIn(0f, 1f),
+            (center.y + down * radius / frameHeight).coerceIn(0f, 1f),
         )
     }
 

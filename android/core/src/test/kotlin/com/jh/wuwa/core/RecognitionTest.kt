@@ -104,6 +104,17 @@ class RecognitionTest {
     }
 
     @Test
+    fun anAreaReadsTheSameLabelsAsTheWholeScreen() {
+        val areas = listOf(NormalizedRect(0.5f, 0.25f, 0.86f, 0.75f), NormalizedRect(0.6f, 0.8f, 1f, 1f), NormalizedRect(0.68f, 0f, 1f, 1f))
+        for (name in listOf("absorb.png", "battle_pass_reward.png", "big_map.png", "cloud_disconnect_1020.png", "echo2.png", "echo_enhance.png", "find_confirm.png", "in_combat.png", "teleport_boss.png", "treasure.png")) for (area in areas) {
+            fun words(items: List<TextItem>) = items.filter { it.text.length in 4..10 && it.confidence > 0.9 }.map { it.text.lowercase().filter(Char::isLetterOrDigit) }.toSet()
+            val whole = words(read(name).items.filter { it.box.center.x in area.left..area.right && it.box.center.y in area.top..area.bottom })
+            val part = words(Models.textReader.read(frame(name), area).items)
+            assertTrue("$name $area: missing ${whole - part} of $whole, got $part", part.containsAll(whole))
+        }
+    }
+
+    @Test
     fun blankFramesGiveNoText() {
         val black = ColorFrame(1280, 720, IntArray(1280 * 720) { 0xFF000000.toInt() }, 0)
         val white = ColorFrame(960, 540, IntArray(960 * 540) { 0xFFFFFFFF.toInt() }, 0)

@@ -29,7 +29,9 @@ import android.util.DisplayMetrics
 import android.util.Log
 import android.view.Display
 import com.jh.wuwa.core.ColorFrame
+import com.jh.wuwa.core.Downscale
 import com.jh.wuwa.core.GrayFrame
+import java.nio.ByteOrder
 import kotlin.math.min
 import kotlin.math.roundToInt
 
@@ -184,7 +186,7 @@ class CaptureService : Service() {
             lastProcessedAt = now
             lastImageTimestamp = image.timestamp
             val plane = image.planes.firstOrNull() ?: return
-            if (plane.pixelStride < 4) return
+            if (plane.pixelStride != 4) return
             val width = min(MAX_ANALYSIS_WIDTH, geometry.width)
             val height = (geometry.height.toDouble() * width / geometry.width).roundToInt().coerceAtLeast(1)
             val colors = IntArray(width * height)
@@ -206,15 +208,16 @@ class CaptureService : Service() {
             }
             // This overload returns an immutable bitmap. Consumers may retain it safely.
             val bitmap = Bitmap.createBitmap(colors, width, height, Bitmap.Config.ARGB_8888)
+            val corner = corner(plane, geometry, now)
             val captured = CapturedFrame(
                 bitmap, GrayFrame(width, height, gray, now),
-                geometry.width, geometry.height, geometry.rotation, permit.packageName,
+                geometry.width, geometry.height, geometry.rotation, permit.packageName, corner,
             )
             SessionController.acceptFrame(captured, permit)
             val request = SessionController.wantedSenses
             if (!request.isEmpty && Perception.idle) {
                 Perception.submit(
-                    this, colorFrame(plane, geometry, now), request,
+                    this, if (request.needsScreen) colorFrame(plane, geometry, corner) else corner, request,
                     onResult = { SessionController.acceptSenses(it, permit) },
                     onFailure = { SessionController.recognitionFailed(it) },
                 )
@@ -229,31 +232,30 @@ class CaptureService : Service() {
     }
 
     /** Small interface text needs more detail than image matching does. */
-    private fun colorFrame(plane: Image.Plane, geometry: DisplayGeometry, capturedAtMs: Long): ColorFrame {
+    private fun colorFrame(plane: Image.Plane, geometry: DisplayGeometry, corner: ColorFrame): ColorFrame {
         val scale = min(1.0, MAX_READING_SIDE.toDouble() / maxOf(geometry.width, geometry.height))
         val width = (geometry.width * scale).roundToInt()
         val height = (geometry.height * scale).roundToInt()
+        val source = plane.buffer.duplicate().order(ByteOrder.LITTLE_ENDIAN).asIntBuffer()
+        val pixels = Downscale.average(source, plane.rowStride / 4, geometry.width, geometry.height, width, height)
+        return ColorFrame(width, height, pixels, corner.capturedAtMs, corner)
+    }
+
+    /**
+     * The line of tiny text with the player's coordinates, too faint to survive any scaling.
+     * ponytail: placed by one phone's 2720x1224 screen, in units of the height like the rest of
+     * the game's interface. If another phone reads nothing, make this a control the player sets.
+     */
+    private fun corner(plane: Image.Plane, geometry: DisplayGeometry, capturedAtMs: Long): ColorFrame {
+        val left = (0.080 * geometry.height).toInt()
+        val width = min((0.382 * geometry.height).toInt(), geometry.width - left)
+        val top = (0.964 * geometry.height).toInt()
+        val height = (0.030 * geometry.height).toInt().coerceAtLeast(1)
         val buffer = plane.buffer
-        val pixels = IntArray(width * height)
-        // Average a 2x2 block per output pixel: plain skipping breaks thin strokes.
-        for (y in 0 until height) {
-            val sourceY = (y.toLong() * geometry.height / height).toInt()
-            val nextY = min(sourceY + 1, geometry.height - 1)
-            for (x in 0 until width) {
-                val sourceX = (x.toLong() * geometry.width / width).toInt()
-                val nextX = min(sourceX + 1, geometry.width - 1)
-                val a = sourceY * plane.rowStride + sourceX * plane.pixelStride
-                val b = sourceY * plane.rowStride + nextX * plane.pixelStride
-                val c = nextY * plane.rowStride + sourceX * plane.pixelStride
-                val d = nextY * plane.rowStride + nextX * plane.pixelStride
-                var color = 0xff
-                for (channel in 0..2) {
-                    val sum = (buffer.get(a + channel).toInt() and 0xff) + (buffer.get(b + channel).toInt() and 0xff) +
-                        (buffer.get(c + channel).toInt() and 0xff) + (buffer.get(d + channel).toInt() and 0xff)
-                    color = (color shl 8) or (sum shr 2)
-                }
-                pixels[y * width + x] = color
-            }
+        val pixels = IntArray(width * height) { index ->
+            val at = (top + index / width) * plane.rowStride + (left + index % width) * plane.pixelStride
+            (0xff shl 24) or ((buffer.get(at).toInt() and 0xff) shl 16) or
+                ((buffer.get(at + 1).toInt() and 0xff) shl 8) or (buffer.get(at + 2).toInt() and 0xff)
         }
         return ColorFrame(width, height, pixels, capturedAtMs)
     }
@@ -362,7 +364,8 @@ class CaptureService : Service() {
     }
 
     private fun buildNotification(): Notification {
-        val open = Intent().setClassName(packageName, "com.jh.wuwa.MainActivity")
+        // Like the app icon, so it returns to the page that was left.
+        val open = packageManager.getLaunchIntentForPackage(packageName) ?: Intent()
         val content = PendingIntent.getActivity(this, 0, open, PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         fun serviceAction(action: String, requestCode: Int) = PendingIntent.getService(
             this, requestCode, Intent(this, CaptureService::class.java).setAction(action),

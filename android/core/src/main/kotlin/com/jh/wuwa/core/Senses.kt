@@ -3,8 +3,13 @@ package com.jh.wuwa.core
 import kotlin.math.ceil
 import kotlin.math.floor
 
-/** A colour image for recognition models. Pixels are 0xAARRGGBB; timestamps use elapsed time. */
-class ColorFrame(val width: Int, val height: Int, val pixels: IntArray, val capturedAtMs: Long) {
+/**
+ * A colour image for recognition models. Pixels are 0xAARRGGBB; timestamps use elapsed time.
+ * [corner] is the bottom left of the same screen in full detail, where the game prints the coordinates.
+ */
+class ColorFrame(
+    val width: Int, val height: Int, val pixels: IntArray, val capturedAtMs: Long, val corner: ColorFrame? = null,
+) {
     init {
         requireFrameDimensions(width, height)
         require(pixels.size.toLong() == width.toLong() * height) { "Incomplete frame pixels" }
@@ -18,8 +23,13 @@ data class SenseRequest(
     val area: NormalizedRect? = null,
     val echoes: Boolean = false,
     val map: MapRequest? = null,
+    /** The player's coordinates, read from [ColorFrame.corner]. */
+    val position: Boolean = false,
+    val enemies: Boolean = false,
 ) {
-    val isEmpty: Boolean get() = !text && !echoes && map == null
+    val isEmpty: Boolean get() = !needsScreen && !position
+    /** Whether anything besides the corner has to be looked at. */
+    val needsScreen: Boolean get() = text || echoes || map != null || enemies
 
     companion object { val NONE = SenseRequest() }
 }
@@ -31,7 +41,13 @@ data class ScreenText(val items: List<TextItem>, val capturedAtMs: Long, val are
 data class ScreenEchoes(val boxes: List<NormalizedRect>, val capturedAtMs: Long)
 
 /** The newest recognition results. They arrive later than frames and carry their own capture time. */
-data class Senses(val text: ScreenText? = null, val echoes: ScreenEchoes? = null, val map: MapReading? = null) {
+data class Senses(
+    val text: ScreenText? = null,
+    val echoes: ScreenEchoes? = null,
+    val map: MapReading? = null,
+    val position: PositionReading? = null,
+    val enemies: ScreenEnemies? = null,
+) {
     companion object { val NONE = Senses() }
 }
 

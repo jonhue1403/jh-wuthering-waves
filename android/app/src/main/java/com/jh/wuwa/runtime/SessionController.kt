@@ -12,6 +12,7 @@ import android.os.SystemClock
 import android.util.Log
 import com.jh.wuwa.core.AutomationProgram
 import com.jh.wuwa.core.AutomationRunner
+import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.GesturePlan
 import com.jh.wuwa.core.GesturePresets
 import com.jh.wuwa.core.GrayFrame
@@ -32,6 +33,8 @@ data class CapturedFrame(
     val displayHeight: Int,
     val rotation: Int,
     val sourcePackage: String = "",
+    /** The bottom left of the screen in full detail, see [ColorFrame.corner]. */
+    val corner: ColorFrame? = null,
 )
 
 data class SessionSnapshot(
@@ -55,7 +58,8 @@ object SessionController {
     const val DEFAULT_TARGET = "com.kurogame.wutheringwaves.global"
     private const val ARM_TIMEOUT_MS = 10_000L
     private const val FRAME_MAX_AGE_MS = 1_000L
-    private const val FRAME_STALL_TIMEOUT_MS = 2_500L
+    /** A hot phone skips pictures for seconds. Nothing is touched meanwhile, because of FRAME_MAX_AGE_MS. */
+    private const val FRAME_STALL_TIMEOUT_MS = 10_000L
     private const val FOCUS_SETTLE_MS = 300L
     private val main = Handler(Looper.getMainLooper())
     private val listeners = CopyOnWriteArraySet<() -> Unit>()
@@ -391,7 +395,10 @@ object SessionController {
     /** Recognition finishes long after capture, so results from before a focus change are dropped. */
     internal fun acceptSenses(result: Senses, permit: CapturePermit) = onMain {
         if (!captureActive || permit.focusEpoch != focusEpoch) return@onMain
-        senses = Senses(result.text ?: senses.text, result.echoes ?: senses.echoes, result.map ?: senses.map)
+        senses = Senses(
+            result.text ?: senses.text, result.echoes ?: senses.echoes, result.map ?: senses.map,
+            result.position ?: senses.position, result.enemies ?: senses.enemies,
+        )
     }
 
     internal fun recognitionFailed(reason: String) = onMain {
