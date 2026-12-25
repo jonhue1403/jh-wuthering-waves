@@ -322,6 +322,7 @@ config = {
         ["src.task.ChangeEchoTask", "ChangeEchoTask"],
         ["src.task.GardenTask", "GardenTask"],
         ["src.task.HuntMobTask", "HuntMobTask"],
+        ["src.task.FarmWorldTask", "FarmWorldTask"],
         # ["src.task.DiagnosisTask", "DiagnosisTask"],
     ], 'trigger_tasks': [
         ["src.task.AutoCombatTask", "AutoCombatTask"],
@@ -330,7 +331,8 @@ config = {
         ["src.task.SkipDialogTask", "AutoDialogTask"],
         ["src.task.FastTravelTask", "FastTravelTask"],
         ["src.task.MouseResetTask", "MouseResetTask"],
-    ], 'scene': ["src.scene.WWScene", "WWScene"],
+    ], 'custom_tabs': [["src.gui.FarmingTab", "FarmingTab"]],
+    'scene': ["src.scene.WWScene", "WWScene"],
     'update_pyappify': {
         'to_version': '1.2.3',
         'zip_url': 'https://github.com/ok-oldking/ok-wuthering-waves/releases/download/v3.5.30/ok-ww-win32.zip',

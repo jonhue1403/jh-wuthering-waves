@@ -1,0 +1,405 @@
+import unittest
+from contextlib import ExitStack
+from unittest.mock import Mock, call, patch
+
+import numpy as np
+from ok import Box, PostMessageInteraction
+
+from src.overworld.farming.catalog import Place, WorldCatalog, WorldEntry
+from src.overworld.farming.map_view import MapView
+from src.task.BaseCombatTask import CharDeadException
+from src.task.FarmWorldTask import FarmWorldTask
+from src.task.WWOneTimeTask import WWOneTimeTask
+
+
+def _ocr(text, x=1300, y=500, w=120, h=32):
+    return [Box(x, y, w, h, name=text)] if text else []
+
+
+def _make_catalog(entries, beacons=()):
+    return WorldCatalog({8: "Huanglong"}, {8: tuple(beacons)}, tuple(entries))
+
+
+class TestFarmWorldTask(unittest.TestCase):
+    def _make_task(self):
+        executor = Mock()
+        executor.method.width = 1920
+        executor.method.height = 1080
+        executor.frame = np.zeros((1080, 1920, 3), dtype=np.uint8)
+        task = FarmWorldTask(executor=executor, app=Mock())
+        task.config = dict(task.default_config)
+        task.key_config = {}
+        task.info = {}
+        task._enabled = True
+        task.info_set = lambda key, value: task.info.__setitem__(key, value)
+        task.log_info = Mock()
+        task.log_error = Mock()
+        task.sleep = Mock()
+        task.next_frame = Mock()
+        task.send_key = Mock()
+        task.send_key_down = Mock()
+        task.send_key_up = Mock()
+        task.mouse_down = Mock()
+        task.mouse_up = Mock()
+        task.move = Mock()
+        task.click = Mock()
+        task.click_relative = Mock()
+        task.scroll_relative = Mock()
+        task.middle_click = Mock()
+        task.center_camera = Mock()
+        task.zoom_map = Mock()
+        task.in_team_and_world = Mock(return_value=True)
+        task.wait_in_team_and_world = Mock(return_value=True)
+        task.wait_until = lambda cond, time_out=0, raise_if_not_found=False, **_: cond()
+        task.wait_feature = Mock(return_value=None)
+        task.find_feature = Mock(return_value=[])
+        task.find_one = Mock(return_value=None)
+        task.box_of_screen = lambda x1, y1, x2, y2: Box(
+            int(x1 * 1920), int(y1 * 1080), int((x2 - x1) * 1920), int((y2 - y1) * 1080)
+        )
+        task.get_box_by_name = lambda name: (
+            Box(40, 40, 200, 200, name=name)
+            if name == "box_minimap"
+            else Box(1100, 500, 32, 32, name=name)
+        )
+        task.in_combat = Mock(return_value=False)
+        task.combat_once = Mock(return_value=True)
+        task.yolo_find_echo = Mock(return_value=(False, False))
+        task.revive_action = Mock(return_value=True)
+        task.ocr = Mock(return_value=[])
+        return task
+
+    def _run(self, task, catalog, camera=0.0):
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(WWOneTimeTask, "run"))
+            stack.enter_context(patch("src.task.FarmWorldTask.WorldCatalog.load", return_value=catalog))
+            stack.enter_context(patch("src.task.FarmWorldTask.minimap_camera.read_camera", return_value=camera))
+            task.run()
+
+    def test_target_not_found_sends_no_input(self):
+        task = self._make_task()
+        task.config.update({"Target": "Missing Mob", "Kind": "mob", "Map": 8})
+        catalog = _make_catalog([])
+        self._run(task, catalog)
+        task.send_key.assert_not_called()
+        task.send_key_down.assert_not_called()
+        task.click.assert_not_called()
+        task.mouse_down.assert_not_called()
+        self.assertEqual(task.info["Cleared"], 0)
+        self.assertIn("not found", task.info["Action"].lower())
+
+    def test_mob_run_clears_one_camp_without_sprinting_near_goal(self):
+        task = self._make_task()
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})
+        catalog = _make_catalog([entry])
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+
+        pos = [100, 112]
+        holding_w = [False]
+
+        def key_down(key):
+            if key == "w":
+                holding_w[0] = True
+
+        def key_up(key):
+            if key == "w":
+                holding_w[0] = False
+
+        def sleep(_seconds):
+            if holding_w[0]:
+                pos[1] = max(100, pos[1] - 4)
+
+        task.send_key_down.side_effect = key_down
+        task.send_key_up.side_effect = key_up
+        task.sleep.side_effect = sleep
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr(f"{pos[0]},{pos[1]},10 2026-12-25", x=10, y=1040)
+        task.in_combat.side_effect = lambda: pos[1] <= 106
+        task.yolo_find_echo.return_value = (True, False)
+
+        self._run(task, catalog, camera=0.0)
+
+        task.combat_once.assert_called_once()
+        task.yolo_find_echo.assert_called_once()
+        self.assertNotIn(call(key="right"), task.mouse_down.call_args_list)
+        self.assertEqual(task.info["Cleared"], 1)
+        self.assertEqual(task.info["Empty"], 0)
+        self.assertEqual(task.info["Not reached"], 0)
+
+    def test_f_only_pressed_on_wanted_prompt_and_chest(self):
+        cases = [
+            ("gather", "Sweet Flower", "甜甜花", "Synthesis Bench", 0, 0, 1, 0),
+            ("gather", "Sweet Flower", "甜甜花", "SweetFlower", 1, 1, 0, 0),
+            ("gather", "Sweet Flower", "甜甜花", "甜甜花", 1, 1, 0, 0),
+            ("chest", "Standard Supply Chest", "基准奇藏箱", "Chest", 0, 0, 1, 0),
+            ("chest", "Standard Supply Chest", "基准奇藏箱", "StandardSupplyChest", 1, 1, 0, 0),
+            ("chest", "Standard Supply Chest", "基准奇藏箱", "基准奇藏箱", 1, 1, 0, 0),
+        ]
+        for kind, eng, chn, shown, f_calls, collected, empty, unreached in cases:
+            with self.subTest(kind=kind, shown=shown):
+                task = self._make_task()
+                entry = WorldEntry(kind, eng, chn, "", {8: (Place(10, 10),)})
+                catalog = _make_catalog([entry])
+                task.config.update({"Target": eng, "Kind": kind, "Map": 8, "Places to Visit": 1})
+                f_pressed = [False]
+
+                def send_key(key, **kwargs):
+                    if key == "f":
+                        f_pressed[0] = True
+
+                def ocr(*args, **kwargs):
+                    if "box" in kwargs:
+                        return _ocr("") if (f_calls and f_pressed[0]) else _ocr(shown)
+                    return _ocr("10,10,5 2026-12-25", x=10, y=1040)
+
+                task.send_key.side_effect = send_key
+                task.find_one.return_value = Box(1100, 500, 32, 32, name="pick_up_f_hcenter_vcenter")
+                task.ocr.side_effect = ocr
+
+                self._run(task, catalog, camera=0.0)
+
+                actual_f = sum(1 for c in task.send_key.call_args_list if c.args and c.args[0] == "f")
+                self.assertEqual(actual_f, f_calls)
+                self.assertEqual(task.info["Collected"], collected)
+                self.assertEqual(task.info["Empty"], empty)
+                self.assertEqual(task.info["Not reached"], unreached)
+
+    def test_wanted_name_in_other_row_scrolls_and_does_not_press_f(self):
+        task = self._make_task()
+        entry = WorldEntry("gather", "Sweet Flower", "甜甜花", "", {8: (Place(10, 10),)})
+        catalog = _make_catalog([entry])
+        task.config.update({"Target": "Sweet Flower", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+        task.find_one.return_value = Box(1100, 500, 32, 32, name="pick_up_f_hcenter_vcenter")
+        rows = [
+            Box(1300, 500, 120, 32, name="Synthesis Bench"),
+            Box(1300, 564, 120, 32, name="Sweet Flower"),
+        ]
+        task.ocr.side_effect = lambda *args, **kwargs: (
+            rows if "box" in kwargs else _ocr("10,10,5 2026-12-25", x=10, y=1040)
+        )
+
+        self._run(task, catalog, camera=0.0)
+
+        self.assertFalse(any(c.args and c.args[0] == "f" for c in task.send_key.call_args_list))
+        task.scroll_relative.assert_any_call(0.5, 0.5, 1)
+        self.assertEqual(task.info["Collected"], 0)
+        self.assertEqual(task.info["Empty"], 1)
+
+    def test_persistent_or_unknown_prompt_never_raises_count(self):
+        for prompt_text, expected_empty, expected_unreached in (
+            ("Cooking Pot", 1, 0),
+            ("Sweet Flower", 0, 1),
+        ):
+            with self.subTest(prompt_text=prompt_text):
+                task = self._make_task()
+                entry = WorldEntry("gather", "Sweet Flower", "甜甜花", "", {8: (Place(10, 10),)})
+                catalog = _make_catalog([entry])
+                task.config.update({"Target": "Sweet Flower", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+                task.find_one.return_value = Box(1100, 500, 32, 32, name="pick_up_f_hcenter_vcenter")
+                task.ocr.side_effect = lambda *args, **kwargs: (
+                    _ocr(prompt_text) if "box" in kwargs else _ocr("10,10,5 2026-12-25", x=10, y=1040)
+                )
+
+                self._run(task, catalog, camera=0.0)
+
+                self.assertEqual(task.info["Collected"], 0)
+                self.assertEqual(task.info["Empty"], expected_empty)
+                self.assertEqual(task.info["Not reached"], expected_unreached)
+                if prompt_text == "Cooking Pot":
+                    self.assertFalse(any(c.args and c.args[0] == "f" for c in task.send_key.call_args_list))
+
+    def test_locked_beacons_are_dropped_and_stop_after_four(self):
+        task = self._make_task()
+        beacons = [Place(4990 - i * 10, 0) for i in range(5)]
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(5000, 0),)})
+        catalog = _make_catalog([entry], beacons=beacons)
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 5})
+        map_open = [False]
+
+        def send_key(key, **kwargs):
+            if key == "m":
+                map_open[0] = True
+            elif key == "esc":
+                map_open[0] = False
+
+        task.send_key.side_effect = send_key
+        task.in_team_and_world.side_effect = lambda: not map_open[0]
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,0,10 2026-12-25", x=10, y=1040)
+        task.find_feature.side_effect = lambda name, box=None, **kwargs: (
+            [] if box == "map_way_point_pop_up_box" else [Box(950, 530, 20, 20)]
+        )
+        task.wait_feature.return_value = None
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(WWOneTimeTask, "run"))
+            stack.enter_context(patch("src.task.FarmWorldTask.WorldCatalog.load", return_value=catalog))
+            stack.enter_context(patch("src.task.FarmWorldTask.map_view.fit", return_value=MapView(1.0, (960.0, 540.0))))
+            stack.enter_context(patch("src.task.FarmWorldTask.map_view.on_screen", return_value=(960.0, 540.0)))
+            task.run()
+
+        task.zoom_map.assert_not_called()
+        self.assertEqual(task.click_relative.call_args_list, [call(0.943, 0.515, after_sleep=0.5)] * 4)
+        self.assertEqual(task.wait_feature.call_count, 4)
+        self.assertEqual(task.click.call_count, 4)
+        esc_calls = sum(1 for c in task.send_key.call_args_list if c.args and c.args[0] == "esc")
+        self.assertEqual(esc_calls, 4)
+        self.assertEqual(task.info["Cleared"], 0)
+        self.assertIn("beacon", task.info["Action"].lower())
+
+    def test_failed_travel_rereads_position_before_replanning(self):
+        task = self._make_task()
+        beacon = Place(4990, 0)
+        camp = Place(5000, 0)
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (camp,)})
+        catalog = _make_catalog([entry], beacons=[beacon])
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        map_open = [False]
+        pos = [0, 0]
+
+        def send_key(key, **kwargs):
+            if key == "m":
+                map_open[0] = True
+            elif key == "esc":
+                map_open[0] = False
+                pos[0] = 4996
+
+        task.send_key.side_effect = send_key
+        task.in_team_and_world.side_effect = lambda: not map_open[0]
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr(f"{pos[0]},{pos[1]},10 2026-12-25", x=10, y=1040)
+        task.find_feature.side_effect = lambda name, box=None, **kwargs: (
+            [] if box == "map_way_point_pop_up_box" else [Box(950, 530, 20, 20)]
+        )
+        task.wait_feature.return_value = None
+        task.in_combat.side_effect = lambda: not map_open[0] and pos[0] >= 4996
+
+        with ExitStack() as stack:
+            stack.enter_context(patch.object(WWOneTimeTask, "run"))
+            stack.enter_context(patch("src.task.FarmWorldTask.WorldCatalog.load", return_value=catalog))
+            stack.enter_context(patch("src.task.FarmWorldTask.minimap_camera.read_camera", return_value=90.0))
+            stack.enter_context(patch("src.task.FarmWorldTask.map_view.fit", return_value=MapView(1.0, (960.0, 540.0))))
+            stack.enter_context(patch("src.task.FarmWorldTask.map_view.on_screen", return_value=(960.0, 540.0)))
+            task.run()
+
+        task.wait_feature.assert_called_once()
+        task.combat_once.assert_called_once()
+        self.assertEqual(task.info["Cleared"], 1)
+
+    def test_keys_released_when_step_raises_and_when_disabled(self):
+        task = self._make_task()
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
+        catalog = _make_catalog([entry])
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,30,10 2026-12-25", x=10, y=1040)
+        holding_w = [False]
+
+        def key_down(key):
+            if key == "w":
+                holding_w[0] = True
+
+        def sleep(_seconds):
+            if holding_w[0]:
+                raise RuntimeError("boom")
+
+        task.send_key_down.side_effect = key_down
+        task.sleep.side_effect = sleep
+
+        with self.assertRaisesRegex(RuntimeError, "boom"):
+            self._run(task, catalog, camera=0.0)
+        task.send_key_up.assert_any_call("w")
+        task.mouse_up.assert_any_call(key="left")
+        task.mouse_up.assert_any_call(key="right")
+        task.mouse_up.assert_any_call(key="middle")
+
+        task2 = self._make_task()
+        task2.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task2.ocr.side_effect = lambda *args, **kwargs: _ocr("0,30,10 2026-12-25", x=10, y=1040)
+        frames = [0]
+
+        def next_frame():
+            frames[0] += 1
+            if frames[0] >= 5:
+                task2._enabled = False
+
+        task2.next_frame.side_effect = next_frame
+        self._run(task2, catalog, camera=0.0)
+        self.assertEqual(task2.info["Action"], "Stopped")
+        task2.send_key_up.assert_any_call("w")
+        task2.mouse_up.assert_any_call(key="right")
+
+    def test_stops_at_places_to_visit(self):
+        task = self._make_task()
+        places = tuple(Place(i * 50, 0) for i in range(5))
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: places})
+        catalog = _make_catalog([entry])
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 2})
+
+        pos = [0, 0]
+        holding_w = [False]
+        cleared_at = set()
+
+        def key_down(key):
+            if key == "w":
+                holding_w[0] = True
+
+        def key_up(key):
+            if key == "w":
+                holding_w[0] = False
+
+        def sleep(_seconds):
+            if holding_w[0]:
+                pos[0] += 10
+
+        def in_combat():
+            for place in places:
+                if place not in cleared_at and abs(pos[0] - place.x) <= 6:
+                    return True
+            return False
+
+        def combat_once(**kwargs):
+            for place in places:
+                if abs(pos[0] - place.x) <= 6:
+                    cleared_at.add(place)
+            return True
+
+        task.send_key_down.side_effect = key_down
+        task.send_key_up.side_effect = key_up
+        task.sleep.side_effect = sleep
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr(f"{pos[0]},{pos[1]},10 2026-12-25", x=10, y=1040)
+        task.in_combat.side_effect = in_combat
+        task.combat_once.side_effect = combat_once
+
+        self._run(task, catalog, camera=90.0)
+
+        self.assertEqual(task.info["Cleared"], 2)
+        self.assertEqual(task.info["Empty"], 0)
+        self.assertEqual(task.info["Not reached"], 0)
+        self.assertEqual(task.combat_once.call_count, 2)
+
+    def test_map_is_dragged_with_the_button_held(self):
+        task = self._make_task()
+        moves = Mock()
+        task.executor.interaction = Mock(spec=PostMessageInteraction, move=moves)
+        task._drag_map(1000, 500, 700, 600)
+        task.mouse_down.assert_called_once_with(1000, 500, key="left")
+        self.assertEqual(call(700, 600, 1), moves.call_args)
+        self.assertTrue(all(c.args[2] == 1 for c in moves.call_args_list))
+        task.mouse_up.assert_called_once_with(key="left")
+
+    def test_dead_team_calls_revive_and_stops(self):
+        task = self._make_task()
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
+        catalog = _make_catalog([entry])
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 5})
+        task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,0,10 2026-12-25", x=10, y=1040)
+        task.in_combat.return_value = True
+        task.combat_once.side_effect = CharDeadException("dead")
+
+        self._run(task, catalog, camera=0.0)
+
+        task.revive_action.assert_called_once()
+        task.send_key_up.assert_any_call("w")
+        task.mouse_up.assert_any_call(key="left")
+        self.assertIn("defeated", task.info["Action"].lower())
+
+
+if __name__ == "__main__":
+    unittest.main()

@@ -15,7 +15,7 @@ and its tests in `android/core/src/test/kotlin/com/jh/wuwa/core/`.
   or a comma but does not invent them. Screenshots: `tests/images/*.png` (mini_map, in_combat, con_full, all_cd_1080p, ...).
 - The minimap always points north. A lighter wedge of about 68 degrees on it shows where the camera looks.
 - `m` opens the full map centred on the player, north up. Beacon icons are the features `map_way_point` and
-  `map_way_point_big`. `BaseWWTask.zoom_map` sets the largest zoom. Screenshots: `tests/images/big_map.png`, `path.png`.
+  `map_way_point_big`. With the zoom slider at (0.943, 0.515) one metre is 1.10 pixels on a 1080-line screen. Screenshots: `tests/images/big_map.png`, `path.png`.
 - `world.txt` lists every map, beacon and place. Overlapping coordinates are used by different maps.
 
 ## Parts and owners
