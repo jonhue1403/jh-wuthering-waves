@@ -55,40 +55,28 @@ class EchoStepRunnerTest {
     private fun strokeOf(decision: RoutineDecision) = plan(decision).strokes.single()
 
     @Test
-    fun dragsRightTowardsAnEchoOnTheRightToTurnTheCameraRight() {
-        val r = runner(walk(), tail)
-        val stroke = strokeOf(r.tick(100, echoes(100, box(0.8f))))
-        assertTrue(stroke.points.last().x > stroke.points.first().x)
-        assertEquals(stroke.points.first().y, stroke.points.last().y, 1e-4f)
+    fun pushesTheStickStraightAtTheEcho() {
+        fun push(cx: Float, cy: Float = 0.5f) = strokeOf(runner(walk(), tail).tick(100, echoes(100, box(cx, cy)))).points[1]
+        assertEquals(0.5f, push(0.5f).x, 1e-3f)
+        assertTrue(push(0.5f).y < 0.5f)
+        assertTrue(push(0.8f).x > 0.5f && push(0.8f).y < 0.5f)
+        assertTrue(push(0.2f).x < 0.5f && push(0.2f).y < 0.5f)
+        assertTrue("an echo between the camera and the player lies behind her", push(0.5f, 0.9f).y > 0.5f)
     }
 
     @Test
-    fun dragsLeftTowardsAnEchoOnTheLeftToTurnTheCameraLeft() {
-        val r = runner(walk(), tail)
-        val stroke = strokeOf(r.tick(100, echoes(100, box(0.2f))))
-        assertTrue(stroke.points.last().x < stroke.points.first().x)
+    fun aNearEchoTakesAShorterPush() {
+        fun push(cy: Float) = strokeOf(runner(walk(), tail).tick(100, echoes(100, box(0.5f, cy)))).durationMs
+        assertEquals(700L, push(0.4f))
+        assertTrue(push(0.65f) in 150L..400L)
     }
 
     @Test
-    fun walksForwardWhenTheEchoIsCentred() {
+    fun aFarEchoIsFollowedWhileStillWalking() {
         val r = runner(walk(), tail)
-        val stroke = strokeOf(r.tick(100, echoes(100, box(0.5f))))
-        assertEquals(600L, stroke.durationMs)
-        assertEquals(0.5f, stroke.points.first().x, 1e-4f)
-        assertEquals(0.5f, stroke.points.first().y, 1e-4f)
-        assertEquals(0.5f, stroke.points[1].x, 1e-4f)
-        assertTrue(stroke.points[1].y < 0.5f)
-    }
-
-    @Test
-    fun aSmallOffsetStillWalksAndALargeOneTurns() {
-        val walking = runner(walk(), tail)
-        assertEquals(600L, strokeOf(walking.tick(100, echoes(100, box(0.55f)))).durationMs)
-
-        val turning = runner(walk(), tail)
-        val turn = strokeOf(turning.tick(100, echoes(100, box(0.65f))))
-        assertEquals(2, turn.points.size)
-        assertTrue(turn.points.last().x > turn.points.first().x)
+        r.tick(100, echoes(100, box(0.5f, 0.35f)))
+        r.acknowledgeTap(true, 800)
+        assertTrue(r.tick(810, echoes(500, box(0.5f, 0.35f)), text = null) is RoutineDecision.Perform)
     }
 
     @Test
@@ -164,8 +152,7 @@ class EchoStepRunnerTest {
     fun aPromptThatDisappearsResumesSteering() {
         val r = runner(walk(), tail)
         assertEquals(RoutineDecision.Wait, r.tick(100, echoes(100, box(0.5f)), text = prompt(100, found = true)))
-        val decision = r.tick(200, echoes(200, box(0.5f)), text = prompt(200, found = false))
-        assertEquals(600L, strokeOf(decision).durationMs)
+        assertTrue(r.tick(200, echoes(200, box(0.5f)), text = prompt(200, found = false)) is RoutineDecision.Perform)
         assertEquals(0, r.stepIndex)
     }
 
@@ -202,5 +189,66 @@ class EchoStepRunnerTest {
         val r = runner(walk(), tail)
         r.cancel("Stopped")
         assertEquals(SenseRequest.NONE, r.senseRequest)
+    }
+
+    /** Walks in a small world seen by a camera behind the player, whose position differs a little from the expected one. */
+    private fun reaches(ahead: Double, right: Double, horizon: Double, feet: Double): Boolean {
+        val wide = ControlLayout(
+            272, 122,
+            mapOf(GameControl.STICK_CENTER to NormalizedPoint(0.14f, 0.77f), GameControl.STICK_EDGE to NormalizedPoint(0.14f, 0.62f)),
+        )
+        val r = FlowRunner(FlowProgram(Flow("echo-flow", "Echo flow", "com.jh.wuwa.mobile", listOf(walk(60_000), tail)), wide), 0)
+        val camera = 2.0
+        val behind = 1.15 * camera / (feet - horizon)
+        var z = ahead
+        var x = right
+        var now = 1_000L
+        while (now < 45_000) {
+            now += 1_500
+            val depth = z + behind
+            val bottom = horizon + 1.15 * camera / depth
+            val centre = 0.5 + x / depth * 1.15 / (2720.0 / 1224)
+            // Her own body hides whatever stands right behind it on the screen.
+            val hidden = z > 0 && kotlin.math.abs(centre - 0.5) < 0.035
+            val visible = depth > 0.5 && bottom < 1 && centre in 0.02..0.98 && !hidden
+            val seen = if (visible) arrayOf(
+                NormalizedRect(
+                    (centre - 0.03).toFloat().coerceAtLeast(0f), (bottom - 0.1).toFloat(),
+                    (centre + 0.03).toFloat().coerceAtMost(1f), bottom.toFloat(),
+                ),
+            ) else emptyArray()
+            val decision = r.update(
+                GrayFrame(272, 122, ByteArray(272 * 122), now), now, targetActive = true, captureActive = true,
+                senses = Senses(text = prompt(now, kotlin.math.hypot(x, z) < 1.8), echoes = echoes(now, *seen)),
+            )
+            if (r.stepIndex == 1) return true
+            if (decision is RoutineDecision.Finished) return false
+            val stroke = ((decision as? RoutineDecision.Perform) ?: continue).plan.strokes.single()
+            val (from, to) = stroke.points
+            if (stroke.points.size == 2) {
+                val turn = (to.x - from.x) * 5.2 // Radians: a fifth of the screen turns by 60 degrees.
+                val oldX = x
+                x = x * kotlin.math.cos(turn) - z * kotlin.math.sin(turn)
+                z = z * kotlin.math.cos(turn) + oldX * kotlin.math.sin(turn)
+            } else {
+                val angle = kotlin.math.atan2((to.x - from.x) * 2720.0, (from.y - to.y) * 1224.0)
+                val metres = 4.5 * stroke.durationMs / 1000 + 0.4 // She slides on a little.
+                x -= metres * kotlin.math.sin(angle)
+                z -= metres * kotlin.math.cos(angle)
+            }
+            r.acknowledgeTap(true, now + 700)
+        }
+        return false
+    }
+
+    @Test
+    fun reachesAnEchoWhereverItLies() {
+        val missed = mutableListOf<String>()
+        for ((horizon, feet) in listOf(0.35 to 0.77, 0.40 to 0.83, 0.30 to 0.72)) {
+            for (ahead in listOf(-1.5, 0.0, 1.0, 2.5, 5.0, 9.0, 14.0)) for (right in listOf(-6.0, -2.5, -0.8, 0.0, 0.8, 2.5, 6.0)) {
+                if (!reaches(ahead, right, horizon, feet)) missed += "$ahead ahead, $right right ($horizon, $feet)"
+            }
+        }
+        assertEquals("${missed.size} missed: $missed", 0, missed.size)
     }
 }

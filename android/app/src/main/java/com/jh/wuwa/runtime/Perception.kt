@@ -55,7 +55,7 @@ internal object Perception {
                 val active = reader ?: createReader(context.applicationContext).also { reader = it }
                 val started = SystemClock.elapsedRealtime()
                 val result = active.read(frame, request)
-                Log.i("JHWuwaPerception", "text=${request.text} echoes=${request.echoes} lines=${result.text?.items?.size} " +
+                Log.i("JHWuwaPerception", "text=${request.text} echoes=${result.echoes?.boxes?.map { "%.2f,%.2f %.2fx%.2f".format(it.center.x, it.center.y, it.right - it.left, it.bottom - it.top) }} lines=${result.text?.items?.size} " +
                     "map=${result.map} position=${result.position?.text} " +
                     "enemies=${result.enemies?.bars?.size} low=${result.enemies?.lowHealth} " +
                     "ms=${SystemClock.elapsedRealtime() - started}")

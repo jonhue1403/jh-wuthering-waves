@@ -76,6 +76,7 @@ Results on one phone (December 2026, game version 4.0, English):
 | Boomie Zoomie from 15 km away, across the sea | first misses of the beacon led to a fix, then it arrived and cleared 1; the run then stood still looking for the echo, which is also fixed |
 | Boomie Zoomie, two more runs in rocky country | 0 cleared, 3 not reached (rock walls and water); both ended early because the coordinates were not followed or not readable |
 | Thundstaff Outcast, 1 place | 1 cleared |
+| Vanguard Junrock, 10 places with fast travel | 5 cleared, 2 empty, 3 not reached; 2 echoes picked up, in 12 and 4 seconds |
 | Pilgrim's Shell and Devotee's Flesh, 3 places each | none cleared: cliffs, a temple with several floors, sewers |
 | Butterfruit, 3 places | 3 collected |
 | Luminous Calendula, 3 places | 2 places counted (3 plants picked), then stopped by a bug that is now fixed |
@@ -83,8 +84,9 @@ Results on one phone (December 2026, game version 4.0, English):
 | Amber Halite (an ore) | broken and picked up, then the run was stopped during an attack |
 | Basic Supply Chest, two trips | none opened: places in town buildings, or the chest was gone |
 
-Not seen working on a phone: opening a chest, picking up an echo after a hunt (it found a dropped echo and turned to it,
-but the reading was too slow; that is changed since, and not tried again), and the portrait layout.
+Now and then the player is mistaken for a dropped echo. The app then looks around for about 20 seconds and goes on.
+
+Not seen working on a phone: opening a chest, and the portrait layout.
 
 ## Set up a flow
 
@@ -133,7 +135,7 @@ after death, and combat that reacts to energy or forte gauges.
 | Repeat controls until text | Fights or walks until words appear |
 | Check a number | Reads the number next to a text, such as `/240`, and continues only from a minimum |
 | Count matching texts | Continues when enough of the listed words are visible, such as echo stats |
-| Walk to a dropped echo | Looks around, turns and walks to an echo until the given prompt appears |
+| Walk to a dropped echo | Looks around and walks straight to an echo until the given prompt appears |
 | Find my position on the map | Opens the full map, learns its zoom, closes it, then follows your position on it until the time limit. It only looks: it does not walk or fight |
 | Tap when seen, Wait until seen, Repeat controls until seen | The same with a taught image |
 | Run controls once, Pause | |

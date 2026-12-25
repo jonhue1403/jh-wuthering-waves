@@ -2,6 +2,8 @@ package com.jh.wuwa.core
 
 import java.util.Locale
 import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.hypot
 
 /** Why a flow ended. A flow that runs another one may carry on after a [CONDITION]. */
 enum class FlowOutcome { COMPLETED, CONDITION, FAILED }
@@ -67,6 +69,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private var lastNumber: Int? = null
     private var tappedAt: NormalizedPoint? = null
     private var searchTurns = 0
+    private var farEcho = false
     private var mapRequest: MapRequest? = null
     private var lastMapMs = -1L
     private var lastZoom = 0.0
@@ -356,19 +359,22 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         val target = echoes.boxes.maxByOrNull { (it.right - it.left) * (it.bottom - it.top) }
         if (target == null) {
             if (searchTurns++ >= MAX_SEARCH_TURNS) return unmet(step, nowMs, "no dropped echo found")
+            farEcho = false
             describe("looking around for an echo")
             return touch(GesturePresets.look(SEARCH_TURN, 0f), nowMs)
         }
         searchTurns = 0
-        val offset = target.center.x - 0.5f
-        if (abs(offset) > CENTERED) {
-            describe("turning towards an echo")
-            return touch(GesturePresets.look((offset * 0.4f).coerceIn(-SEARCH_TURN, SEARCH_TURN), 0f), nowMs)
-        }
         describe("walking to an echo")
+        // Seen by a camera behind the player, whatever stands lower on the screen stands closer.
+        // Distances are in camera heights, about two metres.
+        val height = (target.bottom - HORIZON).coerceAtLeast(0.03f).toDouble()
+        val right = (target.center.x - 0.5) * layout.frameWidth / layout.frameHeight / height
+        val ahead = LENS * (1 / height - 1 / (FEET - HORIZON))
+        farEcho = hypot(right, ahead) > FAR
         return touch(
             GesturePresets.holdStick(
-                layout.point(GameControl.STICK_CENTER), layout.stickTarget(MoveDirection.FORWARD), 600,
+                layout.point(GameControl.STICK_CENTER), layout.stickTarget(Math.toDegrees(atan2(right, ahead))),
+                (hypot(right, ahead) * WALK_MS).toLong().coerceIn(150, 700),
             ), nowMs,
         )
     }
@@ -401,8 +407,9 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         }
         ownTaps += 1
         val step = flow.steps[stepIndex]
-        // Look again after every move.
-        if (step.kind == StepKind.WALK_TO_ECHO || step.kind == StepKind.FIND_POSITION) evidenceAfterMs = nowMs
+        // Look again after every move. On a long way, a look while walking is good enough and saves half the time.
+        if (step.kind == StepKind.WALK_TO_ECHO) evidenceAfterMs = if (farEcho) dispatchedAt else nowMs
+        if (step.kind == StepKind.FIND_POSITION) evidenceAfterMs = nowMs
         if (step.kind != StepKind.TAP_IMAGE && step.kind != StepKind.TAP_TEXT) return
         if (!step.waitUntilGone) {
             advance(nowMs)
@@ -483,8 +490,15 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         const val READ_GRACE_MS = 10_000L
         const val MODEL_LOAD_GRACE_MS = 30_000L
         const val NEAR = 0.04f
-        const val CENTERED = 0.07f
-        const val SEARCH_TURN = 0.2f
+        // ponytail: measured on one phone with the game's normal camera. Every push is followed by another look, so near is enough.
+        /** Where the horizon and the player's feet are, from the top of the screen. */
+        const val HORIZON = 0.35f
+        const val FEET = 0.77
+        const val LENS = 1.15
+        const val WALK_MS = 450
+        const val FAR = 4
+        /** About 40 degrees. The player's body hides an echo straight ahead, and a wider turn would skip past it. */
+        const val SEARCH_TURN = 0.13f
         const val MAX_SEARCH_TURNS = 12
 
         /** Lets camera and scroll rotations run before any control has been placed. */
