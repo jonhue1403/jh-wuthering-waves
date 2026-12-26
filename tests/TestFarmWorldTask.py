@@ -36,6 +36,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task.log_error = Mock()
         task.sleep = Mock()
         task.next_frame = Mock()
+        task._is_locked = Mock(return_value=False)
         task.send_key = Mock()
         task.send_key_down = Mock()
         task.send_key_up = Mock()
@@ -50,6 +51,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task.zoom_map = Mock()
         task.in_team_and_world = Mock(return_value=True)
         task.wait_in_team_and_world = Mock(return_value=True)
+        task.in_team = Mock(return_value=(True, 0, 3))
         task.wait_until = lambda cond, time_out=0, raise_if_not_found=False, **_: cond()
         task.wait_feature = Mock(return_value=None)
         task.find_feature = Mock(return_value=[])
@@ -106,6 +108,32 @@ class TestFarmWorldTask(unittest.TestCase):
         self.assertFalse(task.wait_in_team_and_world.call_args.kwargs.get("raise_if_not_found", True))
         task.log_error.assert_called_once()
         task.send_key.assert_not_called()
+
+    def test_reads_the_digits_when_ocr_finds_no_text(self):
+        task = self._make_task()
+        with patch("src.task.FarmWorldTask.coord_digits.read", return_value="11453,-3856,36") as digits:
+            task.ocr.return_value = []
+            self.assertEqual("11453,-3856,36", task._read_coord_text())
+            digits.reset_mock()
+            task.ocr.return_value = _ocr("100,100,10 2026-12-25", x=10, y=1040)
+            self.assertIn("100,100,10", task._read_coord_text())
+            digits.assert_not_called()
+
+    def test_switches_from_the_robot_back_to_the_team(self):
+        # Played as the robot of the New Federation, all three team slots show their number.
+        for ready_after, action in ((2, "Reached 1 places"), (99, "team character")):
+            with self.subTest(ready_after=ready_after):
+                task = self._make_task()
+                task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+                task.in_team.side_effect = lambda: (
+                    (True, 1, 3) if task.send_key.call_count >= ready_after else (False, -1, 4))
+                task.ocr.return_value = _ocr("100,100,10 2026-12-25", x=10, y=1040)
+                task.in_combat.return_value = True
+                self._run(task, _make_catalog([WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})]))
+                keys = [args.args[0] for args in task.send_key.call_args_list]
+                self.assertEqual(["1", "2", "3"][:ready_after], keys)
+                self.assertIn(action, task.info["Action"])
+                self.assertEqual(ready_after == 2, task.combat_once.called)
 
     def test_mob_run_clears_one_camp_without_sprinting_near_goal(self):
         task = self._make_task()

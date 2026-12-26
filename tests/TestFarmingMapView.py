@@ -4,8 +4,10 @@ import time
 import unittest
 from pathlib import Path
 
+import cv2
+
 from src.overworld.farming.catalog import Place
-from src.overworld.farming.map_view import MapView, fit, on_screen
+from src.overworld.farming.map_view import MapView, fit, looks_locked, on_screen
 
 WORLD_TXT = Path(__file__).resolve().parents[1] / "android" / "app" / "src" / "main" / "assets" / "world.txt"
 CENTER = (960.0, 540.0)
@@ -23,6 +25,11 @@ def load_beacons() -> dict[int, list[Place]]:
 
 
 class TestFarmingMapView(unittest.TestCase):
+    def test_grey_beacons_are_locked(self):
+        # Two grey and two blue beacons of a real map, each in the middle of 120 pixels.
+        picture = cv2.imread("tests/images/map_beacons.png")
+        self.assertEqual([True, True, False, False], [looks_locked(picture, 60 + 120 * i, 60) for i in range(4)])
+
     @classmethod
     def setUpClass(cls):
         cls.beacons_by_map = load_beacons()

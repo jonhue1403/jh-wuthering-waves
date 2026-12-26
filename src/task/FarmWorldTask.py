@@ -9,7 +9,7 @@ import time
 import cv2
 from ok import TaskDisabledException
 
-from src.overworld.farming import coordinates, map_view, minimap_camera, planner
+from src.overworld.farming import coord_digits, coordinates, map_view, minimap_camera, planner
 from src.overworld.farming.catalog import KINDS, Place, WorldCatalog, WorldEntry
 from src.overworld.farming.walker import ARRIVED, NEAR_ITEM, Step, Walker
 from src.overworld.farming.way_around import WayAround
@@ -33,14 +33,18 @@ MAX_BAD_BEACONS = 4
 FIRST_READS = 3
 MAX_DURATION_SECONDS = 3600.0
 UNREADABLE_SECONDS = 15.0
+COVERED_SECONDS = 5.0
 TURN_AFTER_BLANKS = 4
 MAP_OPEN_SECONDS = 15.0
 PANEL_SECONDS = 3.0
 TRAVEL_TIMEOUT_SECONDS = 60.0
+MAP_STAYS_SECONDS = 6.0
 ARRIVE_CHECK_SECONDS = 10.0
 ARRIVAL_METERS = 60.0
 SPRINT_DISTANCE = 15.0
 ENGAGE_DISTANCE = 25.0
+FIGHT_SECONDS = 90.0  # Real fights with these mobs took up to 66 s.
+AVOID_DISTANCE = 40.0
 PICK_RADIUS = 3.0
 MAX_STEPS = 9
 MAX_TAPS = 8
@@ -59,6 +63,9 @@ def _normalize(text: str) -> str:
 
 def _prompt_names(entry: WorldEntry) -> tuple[str, ...]:
     return tuple(norm for name in (entry.english, entry.chinese) if (norm := _normalize(name)))
+
+
+LOCKED = "locked"
 
 
 class _StopRun(Exception):
@@ -83,10 +90,15 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             "Target": "Exact English or Chinese name of the mob, plant, ore or chest.",
             "Kind": "Entry type: mob, gather or chest.",
             "Map": "Map ID to farm; 0 detects the map from your coordinates.",
-            "Places to Visit": "Number of places to visit before stopping (1 to 100).",
+            "Places to Visit": "Number of cleared or collected places before stopping (1 to 100). Empty places do not count.",
         })
         self.config_type["Kind"] = {"type": "drop_down", "options": list(KINDS)}
         self._hud_at = 0.0
+        self._fight_at = 0.0
+        self._esc_at = 0.0
+        self._won_at: Place | None = None
+        self._open_map: tuple[map_view.MapView, list[tuple[float, float]]] | None = None
+        self._avoid: list[Place] = []
         self._walking_w = False
         self._sprinting = False
 
@@ -109,6 +121,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             raise ValueError("Places to Visit must be between 1 and 100")
 
         done = empty = unreached = 0
+        self._avoid = []
+        self._open_map = None
         self._walking_w = False
         self._sprinting = False
         catalog = WorldCatalog.load()
@@ -135,6 +149,11 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 # Notifying also saves a screenshot of what was in the way.
                 self.log_error(message, notify=True)
                 return
+            if not self._take_team_character():
+                message = "Switch to a team character and start again"
+                self._report(message, kind, done, empty, unreached)
+                self.log_error(message, notify=True)
+                return
             self._hud_at = time.monotonic()
             known = self._known_places(catalog, entry, map_id)
             located = self._locate(known, deadline)
@@ -156,15 +175,22 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             walker = Walker(WayAround())
             bad_beacons = 0
 
-            while done + empty + unreached < stops:
+            # Only a place that gave something counts; the time limit ends a run through empty ones.
+            while done < stops:
                 self._check_stop(deadline)
                 leg = planner.next_leg(here, remaining, beacons)
+                if self._open_map and (leg is None or leg.beacon is None):
+                    self._open_map = None
+                    self._close_map()
                 if leg is None:
                     self._report("No reachable places left", kind, done, empty, unreached)
                     break
                 if leg.beacon is not None:
                     self._report("Fast travelling", kind, done, empty, unreached)
                     arrived = self._travel(leg.beacon, here, beacons, deadline)
+                    if arrived == LOCKED:
+                        beacons.remove(leg.beacon)
+                        continue
                     if arrived is None:
                         beacons.remove(leg.beacon)
                         bad_beacons += 1
@@ -191,11 +217,12 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
 
                 if kind == "mob":
                     self._report(f"Clearing {entry.title}", kind, done, empty, unreached)
-                    outcome = self._clear_camp(deadline, in_combat=status == "combat")
+                    outcome = self._clear_camp(walker.here, deadline, in_combat=status == "combat")
                 else:
                     self._report(f"Collecting {entry.title}", kind, done, empty, unreached)
                     outcome = self._collect_camp(entry, names, walker, leg.camp, known, deadline, status == "prompt")
                     here, height = walker.here, walker.height
+                self.log_info(f"{outcome}: place {leg.camp.x},{leg.camp.y}, stood at {here.x},{here.y},{height}")
                 remaining.remove(leg.camp)
                 if outcome in ("cleared", "collected"):
                     done += 1
@@ -204,13 +231,13 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 else:
                     unreached += 1
                 self._report(f"Finished place ({outcome})", kind, done, empty, unreached)
-                if outcome == "cleared" and done + empty + unreached < stops:
+                if outcome == "cleared" and done < stops:
                     located = self._locate(known, deadline)
                     if located is None:
                         break
                     here, height, _ = located
 
-            if done + empty + unreached >= stops:
+            if done >= stops:
                 self._report(f"Reached {stops} places", kind, done, empty, unreached)
         except CharDeadException as exc:
             self._release_inputs()
@@ -249,15 +276,32 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self._hud_at = now
         elif now - self._hud_at > UNREADABLE_SECONDS:
             raise _StopRun("Coordinates disappeared; stopped")
+        elif min(now - self._hud_at, now - self._esc_at) > COVERED_SECONDS and not self.in_team_and_world():
+            # The game explains new things in a window over the world, and Esc closes it.
+            self._stop_walking()
+            self.send_key("esc", after_sleep=2.0)
+            self._esc_at = time.monotonic()
 
     def in_team_and_world(self):
         # The team list is not always recognised, and pressing Esc then opens the menu over the world. Every menu
         # hides the printed coordinates, so they prove the world as well.
         return super().in_team_and_world() or coordinates.shown(self._read_coord_text())
 
+    def _take_team_character(self) -> bool:
+        """The robot of the New Federation is no team member: all three slots show their number, and no fight starts."""
+        for key in ("1", "2", "3"):
+            if self.in_team()[2] < 4:
+                return True
+            self.send_key(key, after_sleep=1.0)
+            self.next_frame()
+        return self.in_team()[2] < 4
+
     def _read_coord_text(self) -> str:
         boxes = sorted(self.ocr(*COORD_BOX) or [], key=lambda box: box.x)
-        return " ".join(str(box.name).strip() for box in boxes if str(box.name).strip())
+        text = " ".join(str(box.name).strip() for box in boxes if str(box.name).strip())
+        if coordinates.parse(text) is None and self.frame is not None:
+            return coord_digits.read(self.frame) or text
+        return text
 
     def _read_camera(self) -> float | None:
         frame = self.frame
@@ -306,6 +350,9 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     icons.append((cx, cy))
         return icons
 
+    def _is_locked(self, x: float, y: float) -> bool:
+        return map_view.looks_locked(self.frame, x, y)
+
     def _pan_map(self, x: float, y: float) -> None:
         # The game takes a background drag for a click, but a click on an empty point centres the map there and
         # mostly opens the marker panel. A second click only closes that panel; without one it would move the map.
@@ -342,23 +389,26 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
 
     def _travel(
         self, beacon: Place, here: Place, beacons: list[Place], deadline: float
-    ) -> tuple[Place, int] | None:
+    ) -> tuple[Place, int] | str | None:
         self._check_stop(deadline)
-        self.send_key("m", after_sleep=1.0)
-        if not self._wait_map_open(deadline):
-            self._close_map()
-            return None
-        # Fixed zoom slider position: 1.10 px/m on a 1080p screen.
-        self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
-        self.next_frame()
         center = (self.width / 2.0, self.height / 2.0)
-        guess = map_view.MapView(MAP_SCALE_1080 * self.height / 1080.0, center)
-        icons = self._find_map_icons()
-        view = (
-            map_view.fit(icons, beacons, here, center, guess=guess)
-            or map_view.fit(icons, beacons, here, center)
-            or guess
-        )
+        if self._open_map:
+            (view, icons), self._open_map = self._open_map, None
+        else:
+            self.send_key("m", after_sleep=1.0)
+            if not self._wait_map_open(deadline):
+                self._close_map()
+                return None
+            # Fixed zoom slider position: 1.10 px/m on a 1080p screen.
+            self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
+            self.next_frame()
+            guess = map_view.MapView(MAP_SCALE_1080 * self.height / 1080.0, center)
+            icons = self._find_map_icons()
+            view = (
+                map_view.fit(icons, beacons, here, center, guess=guess)
+                or map_view.fit(icons, beacons, here, center)
+                or guess
+            )
         min_x, max_x = self.width * CLEAR_X[0], self.width * CLEAR_X[1]
         min_y, max_y = self.height * CLEAR_Y[0], self.height * CLEAR_Y[1]
         bx, by = map_view.on_screen(view, here, beacon)
@@ -389,6 +439,10 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             # Something of the game's own lay under that point if the map stayed, so click nearer to the middle.
             if math.dist(before.origin, view.origin) < 5.0:
                 reach *= 0.7
+        if self._is_locked(bx, by):
+            # The next beacon is mostly near, and closing the map would cost the whole way over it again.
+            self._open_map = view, icons
+            return LOCKED
         # The first click may only close a panel that was still open.
         for _ in range(2):
             self.click(int(round(bx)), int(round(by)), after_sleep=0.8)
@@ -404,8 +458,13 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             return None
         # Never click any map button other than the teleport button.
         self.click(travel, after_sleep=1.0)
-        if not self.wait_in_team_and_world(time_out=TRAVEL_TIMEOUT_SECONDS, raise_if_not_found=False):
-            return None
+        limit = time.monotonic() + TRAVEL_TIMEOUT_SECONDS
+        while not self.wait_in_team_and_world(time_out=MAP_STAYS_SECONDS, raise_if_not_found=False):
+            self._check_stop(deadline)
+            # A map that is still open is no trip.
+            if self._find_map_icons() or time.monotonic() >= limit:
+                self._close_map()
+                return None
         self._hud_at = time.monotonic()
         return self._verify_arrival(beacon, deadline)
 
@@ -441,6 +500,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
     ) -> str:
         arrived_radius = ARRIVED if kind == "mob" else PICK_RADIUS
         walker.start(here, height, camp, time.monotonic(), arrived=arrived_radius)
+        self._won_at = None
         # A trip or a fight turned the camera since the last walk.
         walker.camera = self._read_camera()
         try:
@@ -454,16 +514,17 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 walker.saw(text, camera, now)
                 if kind != "mob" and walker.distance < NEAR_ITEM and self._has_wanted_prompt(names):
                     return "prompt"
-                if self.in_combat():
+                if self._meets_enemy(walker.here):
                     if kind == "mob" and walker.distance <= ENGAGE_DISTANCE:
                         return "combat"
                     self._stop_walking()
-                    self.combat_once(wait_combat_time=1, raise_if_not_found=False, target=False)
-                    self._hud_at = time.monotonic()
+                    # A fresh limit after every fight would never end below a cliff with mobs at its foot.
+                    time_left = walker.time_left(now)
+                    self._fight(walker.here, wait_combat_time=1)
                     located = self._locate(known, deadline)
                     if located is None:
                         return "give_up"
-                    walker.start(located[0], located[1], camp, time.monotonic(), arrived=arrived_radius)
+                    walker.start(*located[:2], camp, time.monotonic(), arrived=arrived_radius, limit=time_left)
                     walker.camera = self._read_camera()
                     continue
                 step = walker.step(now)
@@ -540,23 +601,43 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
     def _stop_walking(self) -> None:
         self._set_walking(False, False)
 
-    def _clear_camp(self, deadline: float, in_combat: bool = False) -> str:
+    def _meets_enemy(self, here: Place) -> bool:
+        return all(here.distance_to(place) > AVOID_DISTANCE for place in self._avoid) and bool(self.in_combat())
+
+    def on_combat_check(self):
+        return time.monotonic() - self._fight_at < FIGHT_SECONDS
+
+    def _fight(self, here: Place, wait_combat_time: int) -> bool:
+        """Fight until the mobs are gone; False when they could not be hit, for example deep under water."""
+        self._fight_at = time.monotonic()
+        self.combat_once(wait_combat_time=wait_combat_time, raise_if_not_found=False, target=False)
+        self._hud_at = time.monotonic()
+        if self.on_combat_check():
+            self._won_at = here
+            return True
+        self.log_info("The fight does not end; leaving it")
+        # The game would lock on to the same mob again right away.
+        self._avoid.append(here)
+        return False
+
+    def _clear_camp(self, here: Place, deadline: float, in_combat: bool = False) -> str:
         seen = in_combat
         if not seen:
             for look in range(LOOKS):
                 self._check_stop(deadline)
                 self.next_frame()
                 self._check_hud(self._read_coord_text())
-                if self.in_combat():
+                if self._meets_enemy(here):
                     seen = True
                     break
                 if look < LOOKS - 1:
                     self.send_key("a", down_time=0.05, after_sleep=0.1)
                     self.center_camera()
         if not seen:
-            return "empty"
-        self.combat_once(wait_combat_time=5, raise_if_not_found=False, target=False)
-        self._hud_at = time.monotonic()
+            # Its mobs may have come running and lost already.
+            return "cleared" if self._won_at and here.distance_to(self._won_at) <= AVOID_DISTANCE else "empty"
+        if not self._fight(here, wait_combat_time=5):
+            return "unbeaten"
         # A second echo may lie behind the player, so look around again after each one.
         for _ in range(4):
             self._check_stop(deadline)
@@ -627,10 +708,9 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     camera = self._read_camera()
                     if coordinates.parse(text) is not None:
                         walker.saw(text, camera, time.monotonic())
-                if self.in_combat():
+                if self._meets_enemy(walker.here):
                     self._stop_walking()
-                    self.combat_once(wait_combat_time=1, raise_if_not_found=False, target=False)
-                    self._hud_at = time.monotonic()
+                    self._fight(walker.here, wait_combat_time=1)
                     located = self._locate(known, deadline)
                     if located is not None:
                         walker.start(located[0], located[1], camp, time.monotonic(), arrived=PICK_RADIUS)

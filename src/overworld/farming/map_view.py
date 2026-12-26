@@ -11,6 +11,14 @@ class MapView(NamedTuple):
     origin: tuple[float, float]
 
 
+def looks_locked(frame: np.ndarray, x: float, y: float) -> bool:
+    """Whether the beacon at this point is grey. An unlocked one is blue; over water both look blue."""
+    reach = round(40 * frame.shape[0] / 1080.0)
+    left, top = max(0, round(x) - reach), max(0, round(y) - reach)
+    area = frame[top : round(y) + reach, left : round(x) + reach].astype(np.int16)
+    return bool(((area[..., 0] - area[..., 2]) > 60).mean() < 0.01)
+
+
 def on_screen(view: MapView, here: Place, place: Place) -> tuple[float, float]:
     """Project a world place to screen pixel coordinates."""
     return view.origin[0] + view.scale * (place.x - here.x), view.origin[1] + view.scale * (place.y - here.y)

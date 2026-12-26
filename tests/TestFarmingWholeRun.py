@@ -4,6 +4,8 @@ from unittest.mock import Mock, patch
 
 from ok import Box
 
+import numpy as np
+
 from src.overworld.farming.catalog import Place, WorldCatalog
 from src.task.FarmWorldTask import COORD_BOX, TRAVEL_BUTTON_AREA, FarmWorldTask
 from src.task.WWOneTimeTask import WWOneTimeTask
@@ -15,17 +17,21 @@ MARKER = "marker"
 class World:
     """A flat world with the real places and beacons, played through the inputs the task sends."""
 
-    def __init__(self, task, catalog, entry, start, locked=()):
+    def __init__(self, task, catalog, entry, start, locked=(), dead=()):
         self.task, self.entry = task, entry
         self.x, self.y = map(float, start)
         self.camera = self.facing = 40.0
         self.now = 100.0
         self.keys, self.map_open, self.origin, self.panel = set(), False, (960, 540), None
         self.beacons, self.locked = catalog.beacons[8], set(locked)
+        self.dead, self.clicked, self.unbeatable = set(dead), [], set()
+        self.popup_at, self.popup, self.reach, self.maps = None, False, 12, 0
+        task._is_locked = lambda x, y: min(self.beacons, key=lambda b: math.dist(self.screen(b), (x, y))) in self.locked
         self.left = set(entry.places[8])
         self.travels, self.pans, self.markers, self.fights = [], 0, 0, 0
         executor = task.executor
         executor.method.width, executor.method.height = 1920, 1080
+        executor.frame = np.zeros((1080, 1920, 3), np.uint8)
         task.config = {**task.default_config, "Target": entry.title, "Kind": entry.kind, "Map": 8, "Places to Visit": 4}
         task.key_config, task.info, task._enabled = {}, {}, True
         task.info_set = task.info.__setitem__
@@ -37,7 +43,8 @@ class World:
         task.click = self.click
         task.click_relative = lambda x, y, **kwargs: x > 0.9 or self.click(x * 1920, y * 1080, **kwargs)
         task.middle_click = task.center_camera = self.recenter
-        task.in_team_and_world = lambda: not self.map_open
+        task.in_team_and_world = lambda: not self.map_open and not self.popup
+        task.in_team = lambda: (not self.map_open, 0, 3)
         task.wait_in_team_and_world = self.wait_world
         task.wait_feature = lambda name, **_: self.panel and Box(1500, 950, 60, 40, name=name)
         task.find_feature, task.find_one = self.icons, self.prompt
@@ -48,7 +55,9 @@ class World:
 
     def sleep(self, seconds):
         self.now += seconds
-        if "w" in self.keys and not self.map_open:
+        if self.popup_at and self.now > self.popup_at:
+            self.popup_at, self.popup = None, True
+        if "w" in self.keys and not self.map_open and not self.popup:
             side = 45 * (("d" in self.keys) - ("a" in self.keys))
             self.facing = self.camera + side
             angle = math.radians(self.facing)
@@ -62,9 +71,10 @@ class World:
         if key in ("a", "d", "s"):
             self.facing = self.camera + {"a": -90, "d": 90, "s": 180}[key]
         elif key == "m":
+            self.maps += 1
             self.map_open, self.origin, self.panel = True, (960, 540), None
         elif key == "esc":
-            self.map_open = False
+            self.map_open = self.popup = False
         elif key == "f":
             self.left.discard(self.nearest())
         self.sleep(after_sleep)
@@ -85,6 +95,8 @@ class World:
         return [Box(int(x) - 10, int(y) - 15, 20, 30) for x, y in spots if 192 < x < 1728 and 108 < y < 972]
 
     def wait_world(self, esc=False, **_):
+        if not esc:
+            self.sleep(6 if self.map_open else 0)
         if esc and self.map_open:
             self.key("esc", after_sleep=2)
         return not self.map_open
@@ -92,6 +104,8 @@ class World:
     def click(self, x=-1, y=-1, after_sleep=0, **_):
         if isinstance(x, Box) and self.panel == MARKER:
             self.markers += 1
+        elif isinstance(x, Box) and self.panel in self.dead:
+            self.panel = None  # The button did something else and the map stays open.
         elif isinstance(x, Box):
             self.x, self.y = self.panel.x + 4.0, self.panel.y - 3.0
             self.travels.append(self.panel)
@@ -103,6 +117,7 @@ class World:
         elif self.map_open:
             hit = min(self.beacons, key=lambda beacon: math.dist(self.screen(beacon), (x, y)))
             if math.dist(self.screen(hit), (x, y)) < 20:
+                self.clicked.append(hit)
                 self.panel = None if hit in self.locked else hit
             else:
                 self.pans += 1
@@ -113,7 +128,7 @@ class World:
 
     def ocr(self, *area, box=None, **_):
         if area == COORD_BOX:
-            return [] if self.map_open else [Box(40, 1040, 300, 30, name=f"{self.at().x},{self.at().y},20 2026-12-25 08:06")]
+            return [] if self.map_open or self.popup else [Box(40, 1040, 300, 30, name=f"{self.at().x},{self.at().y},20 2026-12-25 08:06")]
         if area == TRAVEL_BUTTON_AREA:
             return [Box(1580, 995, 60, 25, name="Add" if self.panel == MARKER else "Fast Travel")]
         return [Box(1344, 545, 100, 20, name=self.entry.title.replace(" ", ""))]
@@ -123,18 +138,23 @@ class World:
         return Box(1220, 545, 20, 20) if near and not self.map_open else None
 
     def in_combat(self, *_):
-        return self.entry.kind == "mob" and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= 12
+        return self.entry.kind == "mob" and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= self.reach
 
     def fight(self, **_):
         self.fights += 1
+        if self.left and self.nearest() in self.unbeatable:
+            end = self.now + 1000
+            while self.task.on_combat_check() and self.now < end:
+                self.sleep(1)
+            return
         self.left = {place for place in self.left if place.distance_to(self.at()) > 40}
 
 
 class TestFarmingWholeRun(unittest.TestCase):
-    def play(self, title, kind, start, locked=()):
+    def play(self, title, kind, start, locked=(), dead=()):
         catalog = WorldCatalog.load()
         task = FarmWorldTask(executor=Mock(), app=Mock())
-        world = World(task, catalog, catalog.find(title, kind), start, locked)
+        world = World(task, catalog, catalog.find(title, kind), start, locked, dead)
         with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
             task.run()
         self.assertEqual(set(), world.keys)
@@ -149,10 +169,9 @@ class TestFarmingWholeRun(unittest.TestCase):
     def test_every_mob_of_a_material(self):
         # Where a real run was started, under water in the area these mobs live in.
         task, world = self.play("Warborn Core", "mob", (11544, -3511))
-        # One fight can clear the camp beside it too, which is then empty.
-        self.assertGreaterEqual(task.info["Cleared"], 3, task.info)
-        self.assertEqual(4, task.info["Cleared"] + task.info["Empty"], task.info)
-        self.assertEqual([], world.travels)
+        # One fight can clear the camp beside it too, which is then empty and does not count.
+        self.assertEqual(4, task.info["Cleared"], task.info)
+        self.assertGreaterEqual(task.info["Empty"], 1, task.info)
 
     def test_a_long_way_moves_the_map(self):
         task, world = self.play("Vanguard Junrock", "mob", (6000, 6000))
@@ -163,6 +182,79 @@ class TestFarmingWholeRun(unittest.TestCase):
         _, world = self.play("Vanguard Junrock", "mob", (-1175, 2126))
         task, world = self.play("Vanguard Junrock", "mob", (-1175, 2126), locked=world.travels[:1])
         self.assertEqual(4, task.info["Cleared"], task.info)
+        self.assertNotIn(next(iter(world.locked)), world.clicked)
+
+    def test_many_locked_beacons_do_not_end_the_run(self):
+        near = sorted(WorldCatalog.load().beacons[8], key=Place(6000, 6000).distance_to)[:6]
+        task, world = self.play("Vanguard Junrock", "mob", (6000, 6000), locked=near)
+        self.assertNotIn("Too many", task.info["Action"])
+
+    def test_locked_beacons_do_not_close_the_map(self):
+        # After a defeat the team stood 15 km away, and each of seven locked beacons cost its own way over the map.
+        _, first = self.play("Warborn Core", "mob", (-1221, 702))
+        near = sorted(WorldCatalog.load().beacons[8], key=first.travels[0].distance_to)[:12]
+        task, world = self.play("Warborn Core", "mob", (-1221, 702), locked=near)
+        self.assertEqual(4, task.info["Cleared"], task.info)
+        self.assertLessEqual(world.maps, 2)  # One of them for a later trip; it was six.
+
+    def test_closes_a_tutorial_that_covers_the_world(self):
+        catalog = WorldCatalog.load()
+        task = FarmWorldTask(executor=Mock(), app=Mock())
+        world = World(task, catalog, catalog.find("Warborn Core", "mob"), (11544, -3511))
+        world.popup_at = world.now + 8
+        with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+            task.run()
+        self.assertFalse(world.popup)
+        self.assertEqual(4, task.info["Cleared"], task.info)
+
+    def test_camp_that_attacks_on_the_way_counts(self):
+        # Its mobs came running from further than the distance at which a fight belongs to the camp.
+        catalog = WorldCatalog.load()
+        entry = catalog.find("Vanguard Junrock", "mob")
+        task = FarmWorldTask(executor=Mock(), app=Mock())
+        world = World(task, catalog, entry, (-1175, 2126))
+        world.reach = 32
+        with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+            task.run()
+        self.assertEqual((4, 0), (task.info["Cleared"], task.info["Empty"]), task.info)
+
+    def test_leaves_a_fight_that_never_ends(self):
+        # A mob deep under water stays locked on, but nothing hits it.
+        catalog = WorldCatalog.load()
+        entry = catalog.find("Warborn Core", "mob")
+        for start in (entry.places[8][0], Place(entry.places[8][0].x + 60, entry.places[8][0].y)):
+            with self.subTest(start):
+                task = FarmWorldTask(executor=Mock(), app=Mock())
+                world = World(task, catalog, entry, start)
+                world.unbeatable = {place for place in world.left if place.distance_to(entry.places[8][0]) <= 15}
+                with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+                    task.run()
+                self.assertEqual(4, task.info["Cleared"], task.info)
+                self.assertTrue(world.unbeatable <= world.left)
+                self.assertLess(world.now, 100 + 900)
+
+    def test_fights_on_the_way_do_not_restart_the_time_for_a_place(self):
+        # On a cliff the player kept climbing, falling and fighting whatever stood below.
+        task = FarmWorldTask(executor=Mock(), app=Mock())
+        world = World(task, WorldCatalog.load(), WorldCatalog.load().find("Warborn Core", "mob"), (11083, -4112))
+        task.config["Places to Visit"] = 1
+
+        def stay(seconds):
+            world.now += seconds
+
+        world.sleep = task.sleep = stay
+        world.left = set()
+        task.in_combat = lambda *_: not world.map_open and world.now % 40 < 1
+        with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+            task.run()
+        self.assertGreater(world.fights, 1)
+        self.assertGreaterEqual(task.info["Not reached"], 1, task.info)
+
+    def test_map_that_stays_open_after_the_travel_button(self):
+        _, first = self.play("Vanguard Junrock", "mob", (-1175, 2126))
+        task, world = self.play("Vanguard Junrock", "mob", (-1175, 2126), dead=first.travels[:1])
+        self.assertEqual(4, task.info["Cleared"], task.info)
+        self.assertLess(world.now - first.now, 60)
 
     def test_plants_and_chests(self):
         catalog = WorldCatalog.load()

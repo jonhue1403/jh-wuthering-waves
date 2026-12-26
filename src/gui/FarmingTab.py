@@ -79,7 +79,7 @@ class FarmingTab(CustomTab):
         self.vBoxLayout.addWidget(self.list_widget, 1)
 
         footer = QHBoxLayout()
-        footer.addWidget(QLabel(self.tr("Places to visit")))
+        footer.addWidget(QLabel(self.tr("Places to farm")))
         self.places_spin = QSpinBox()
         self.places_spin.setRange(1, 100)
         self.places_spin.setValue(5)

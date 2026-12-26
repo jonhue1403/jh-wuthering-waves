@@ -87,14 +87,15 @@ class Walker:
     def distance(self) -> float:
         return self.here.distance_to(self._camp)
 
-    def start(self, here: Place, height: int, camp: Place, now: float, arrived: float = ARRIVED) -> None:
-        """Begin walking from ``here`` at ``height`` toward ``camp``."""
+    def start(self, here: Place, height: int, camp: Place, now: float, arrived: float = ARRIVED,
+              limit: float | None = None) -> None:
+        """Begin walking from ``here`` at ``height`` toward ``camp``, for at most ``limit`` seconds."""
         self.here = here
         self.height = height
         self._camp = camp
         self._arrived = arrived
         self._walk_at = now
-        self._walk_limit = WALK_BASE_SECONDS + here.distance_to(camp) * SECONDS_PER_METER
+        self._walk_limit = WALK_BASE_SECONDS + here.distance_to(camp) * SECONDS_PER_METER if limit is None else limit
         self._here_at = now
         self._progress_at = here
         self._best_height = height
@@ -106,6 +107,9 @@ class Walker:
         self._moved = False
         self._heading = None
         self._strays.clear()
+
+    def time_left(self, now: float) -> float:
+        return self._walk_limit - (now - self._walk_at)
 
     def saw(self, text: str, camera: float | None, now: float) -> bool:
         """Process one coordinate and camera reading; False when the text made no sense."""

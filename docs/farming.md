@@ -8,8 +8,10 @@ echo, or presses F to collect. It then goes on to the next place.
   More materials can be added to `GROUPS` in `src/overworld/farming/catalog.py`.
 - The game must be in English or Chinese, and in the open world. The position is read from the coordinates that the
   game prints bottom left, so they must be visible.
-- It stops after the chosen number of places, after an hour, when the team is defeated, or when the coordinates are
-  gone for 15 seconds. **Stop** releases every key.
+- It stops after the chosen number of cleared or collected places, after an hour, when the team is defeated, or when the
+  coordinates are gone for 15 seconds. Empty and unreached places do not count.
+- It leaves a fight after 90 seconds, for example with a mob under water that nothing hits. That place counts as not
+  reached. **Stop** releases every key.
 - Outside fights, F is pressed only to absorb an echo or beside the name of the chosen thing. In a fight, the app's
   usual fight routine may press F for finishing moves. It never spends Waveplates or Astrite.
 - Places under the ground and chests that need a puzzle are left out of the list where the map says so. Chests that you
@@ -35,7 +37,10 @@ Good to know:
 - Ore has no F prompt. It counts when the game's pick-up list at the left edge shows its name.
 - The task presses Esc only while it sees neither the team list nor the coordinates. If it cannot get back to the open
   world within 10 seconds, it stops, says so and saves a screenshot.
-- Bright ground can hide the coordinates. The task then turns the camera until it can read them.
+- Played as the robot of the New Federation, no team slot is active and no fight would start. The task therefore first
+  switches back to a team character.
+- A grey beacon is locked. The task skips it and moves the open map on to the next one.
+- Bright ground can hide the coordinates from OCR. The task then compares the shapes of the digits themselves. If that fails too, it turns the camera until it can read them.
 - A place counts as empty when it was already defeated, mined or opened, and also when the thing is out of reach, for
   example on a cliff above.
 
