@@ -3,12 +3,12 @@ from contextlib import ExitStack
 from unittest.mock import Mock, call, patch
 
 import numpy as np
-from ok import Box, PostMessageInteraction
+from ok import Box
 
 from src.overworld.farming.catalog import Place, WorldCatalog, WorldEntry
 from src.overworld.farming.map_view import MapView
 from src.task.BaseCombatTask import CharDeadException
-from src.task.FarmWorldTask import FarmWorldTask
+from src.task.FarmWorldTask import GAINED_AREA, FarmWorldTask
 from src.task.WWOneTimeTask import WWOneTimeTask
 
 
@@ -114,12 +114,12 @@ class TestFarmWorldTask(unittest.TestCase):
         task.sleep.side_effect = sleep
         task.ocr.side_effect = lambda *args, **kwargs: _ocr(f"{pos[0]},{pos[1]},10 2026-12-25", x=10, y=1040)
         task.in_combat.side_effect = lambda: pos[1] <= 106
-        task.yolo_find_echo.return_value = (True, False)
+        task.yolo_find_echo.side_effect = [(True, False), (False, False)]
 
         self._run(task, catalog, camera=0.0)
 
         task.combat_once.assert_called_once()
-        task.yolo_find_echo.assert_called_once()
+        self.assertEqual(2, task.yolo_find_echo.call_count)
         self.assertNotIn(call(key="right"), task.mouse_down.call_args_list)
         self.assertEqual(task.info["Cleared"], 1)
         self.assertEqual(task.info["Empty"], 0)
@@ -223,6 +223,8 @@ class TestFarmWorldTask(unittest.TestCase):
 
         task.send_key.side_effect = send_key
         task.in_team_and_world.side_effect = lambda: not map_open[0]
+        task.wait_in_team_and_world.side_effect = lambda esc=False, **_: (
+            esc and map_open[0] and task.send_key("esc"), True)[1]
         task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,0,10 2026-12-25", x=10, y=1040)
         task.find_feature.side_effect = lambda name, box=None, **kwargs: (
             [] if box == "map_way_point_pop_up_box" else [Box(950, 530, 20, 20)]
@@ -238,8 +240,9 @@ class TestFarmWorldTask(unittest.TestCase):
 
         task.zoom_map.assert_not_called()
         self.assertEqual(task.click_relative.call_args_list, [call(0.943, 0.515, after_sleep=0.5)] * 4)
-        self.assertEqual(task.wait_feature.call_count, 4)
-        self.assertEqual(task.click.call_count, 4)
+        # Each beacon is clicked twice, as the first click may only close an open panel.
+        self.assertEqual(task.wait_feature.call_count, 8)
+        self.assertEqual(task.click.call_count, 8)
         esc_calls = sum(1 for c in task.send_key.call_args_list if c.args and c.args[0] == "esc")
         self.assertEqual(esc_calls, 4)
         self.assertEqual(task.info["Cleared"], 0)
@@ -264,6 +267,8 @@ class TestFarmWorldTask(unittest.TestCase):
 
         task.send_key.side_effect = send_key
         task.in_team_and_world.side_effect = lambda: not map_open[0]
+        task.wait_in_team_and_world.side_effect = lambda esc=False, **_: (
+            esc and map_open[0] and task.send_key("esc"), True)[1]
         task.ocr.side_effect = lambda *args, **kwargs: _ocr(f"{pos[0]},{pos[1]},10 2026-12-25", x=10, y=1040)
         task.find_feature.side_effect = lambda name, box=None, **kwargs: (
             [] if box == "map_way_point_pop_up_box" else [Box(950, 530, 20, 20)]
@@ -279,7 +284,7 @@ class TestFarmWorldTask(unittest.TestCase):
             stack.enter_context(patch("src.task.FarmWorldTask.map_view.on_screen", return_value=(960.0, 540.0)))
             task.run()
 
-        task.wait_feature.assert_called_once()
+        self.assertEqual(2, task.wait_feature.call_count)
         task.combat_once.assert_called_once()
         self.assertEqual(task.info["Cleared"], 1)
 
@@ -374,15 +379,39 @@ class TestFarmWorldTask(unittest.TestCase):
         self.assertEqual(task.info["Not reached"], 0)
         self.assertEqual(task.combat_once.call_count, 2)
 
-    def test_map_is_dragged_with_the_button_held(self):
+    def test_ore_counts_by_the_pick_up_list(self):
+        # Ore shows no F prompt. The list keeps old lines for a while, so those must not count.
+        for shown, collected in ((["", "", "Fluorite×1", "Fluorite×1", ""], 1), (["Fluorite×1", "Fluorite×1", ""], 0), ([""], 0)):
+            with self.subTest(shown=shown):
+                task = self._make_task()
+                entry = WorldEntry("gather", "Fluorite", "龙萤石", "", {8: (Place(10, 10),)})
+                task.config.update({"Target": "Fluorite", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+                lines = list(shown)
+                task.ocr.side_effect = lambda *area, **_: (
+                    _ocr(lines.pop(0) if len(lines) > 1 else lines[0])
+                    if area == GAINED_AREA else _ocr("10,10,5 2026-12-25", x=10, y=1040)
+                )
+                self._run(task, _make_catalog([entry]), camera=0.0)
+                self.assertEqual((collected, 1 - collected), (task.info["Collected"], task.info["Empty"]))
+                self.assertNotIn("f", [c.args[0] for c in task.send_key.call_args_list])
+
+    def test_turns_the_camera_when_the_coordinates_are_unreadable(self):
         task = self._make_task()
-        moves = Mock()
-        task.executor.interaction = Mock(spec=PostMessageInteraction, move=moves)
-        task._drag_map(1000, 500, 700, 600)
-        task.mouse_down.assert_called_once_with(1000, 500, key="left")
-        self.assertEqual(call(700, 600, 1), moves.call_args)
-        self.assertTrue(all(c.args[2] == 1 for c in moves.call_args_list))
-        task.mouse_up.assert_called_once_with(key="left")
+        entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.in_combat.return_value = True
+        task.ocr.side_effect = lambda *_, **__: _ocr(
+            "0,0,10 2026-12-25" if task.middle_click.called else "14:04+8HD", x=10, y=1040
+        )
+        self._run(task, _make_catalog([entry]), camera=0.0)
+        self.assertEqual(1, task.info["Cleared"])
+
+    def test_add_marker_button_is_not_the_travel_button(self):
+        task = self._make_task()
+        button = task.wait_feature.return_value = Box(1351, 1007, 60, 30, name="gray_teleport")
+        for text, expected in (("Add", None), ("添加", None), ("Fast Travel", button), ("快速旅行", button)):
+            task.ocr.return_value = _ocr(text)
+            self.assertIs(expected, task._travel_button(), text)
 
     def test_dead_team_calls_revive_and_stops(self):
         task = self._make_task()

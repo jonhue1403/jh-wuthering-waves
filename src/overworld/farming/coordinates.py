@@ -16,8 +16,12 @@ def parse(text: str) -> tuple[int, int, int] | None:
     """x, y and height in metres as printed, or None when the text is not three clear numbers."""
     match = _DATE.search(text)
     prefix = text[: match.start()] if match else text
+    # On bright ground only the clock may be readable, such as "14:04+8", and that is no position.
+    if ":" in prefix or "+" in prefix:
+        return None
     numbers = _NUMBER.findall(prefix)
-    if len(numbers) != 3 or any(len(number) > 6 for number in numbers):
+    # A height of more than four digits has run into the year.
+    if len(numbers) != 3 or any(len(number) > 6 for number in numbers) or len(numbers[2]) > 5:
         return None
     return int(numbers[0]), int(numbers[1]), int(numbers[2])
 

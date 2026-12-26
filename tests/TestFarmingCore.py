@@ -25,8 +25,11 @@ class TestFarmingCore(unittest.TestCase):
         self.assertEqual(parse("102-5135,428"), (102, -5135, 428))
         self.assertEqual(parse("81.5213.3332026-12-2508:09:26+8HD"), (81, 5213, 333))
         self.assertEqual(parse("-641,-4976,379"), (-641, -4976, 379))
-        for bad in ("", "91,-5132429", "102,5135428", "HD", "2026-12-25 08:06", "1,2,3,4", "1234567,5,6"):
+        for bad in ("", "91,-5132429", "102,5135428", "HD", "2026-12-25 08:06", "1,2,3,4", "1234567,5,6", "-691,670,642026.12"):
             self.assertIsNone(parse(bad), bad)
+        # Read in the game on bright ground, where only the clock was readable.
+        for clock in ("14:04+8HD", "3:44:05+8 HD", "2:11:48+8"):
+            self.assertIsNone(parse(clock), clock)
         self.assertTrue(shown("2026-12-25 08:06"))
         self.assertTrue(shown("-641,-4976,379"))
         self.assertFalse(shown("HD"))

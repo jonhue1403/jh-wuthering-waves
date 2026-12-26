@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 import math
+import re
 import time
 
 import cv2
-from ok import PostMessageInteraction, TaskDisabledException
+from ok import TaskDisabledException
 
 from src.overworld.farming import coordinates, map_view, minimap_camera, planner
 from src.overworld.farming.catalog import KINDS, Place, WorldCatalog, WorldEntry
@@ -21,16 +22,18 @@ MAP_ICON_AREA = (0.1, 0.1, 0.9, 0.9)
 MAP_ZOOM_SLIDER = (0.943, 0.515)
 MAP_SCALE_1080 = 1.10
 MAP_OPEN_GRACE_SECONDS = 3.0
-CLEAR_X = (0.2, 0.85)
-CLEAR_Y = (0.15, 0.85)
-MAX_DRAG_X = 0.25
-MAX_DRAG_Y = 0.35
-SPARE_DRAGS = 4
-MK_LBUTTON = 1  # Windows: the left button is held during a mouse move.
+CLEAR_X = (0.28, 0.85)  # The task banners at the left take clicks.
+CLEAR_Y = (0.2, 0.85)
+MAP_CLOSE_PANEL = (0.365, 0.278)
+SPARE_PANS = 8
+ICON_CLEARANCE = 45.0
+TRAVEL_BUTTON_AREA = (0.66, 0.88, 1.0, 1.0)
+NOT_TRAVEL = re.compile("add|remove|添加|删除", re.IGNORECASE)
 MAX_BAD_BEACONS = 4
 FIRST_READS = 3
 MAX_DURATION_SECONDS = 3600.0
 UNREADABLE_SECONDS = 15.0
+TURN_AFTER_BLANKS = 4
 MAP_OPEN_SECONDS = 15.0
 PANEL_SECONDS = 3.0
 TRAVEL_TIMEOUT_SECONDS = 60.0
@@ -40,8 +43,9 @@ SPRINT_DISTANCE = 15.0
 ENGAGE_DISTANCE = 25.0
 PICK_RADIUS = 3.0
 MAX_STEPS = 9
-MAX_TAPS = 4
+MAX_TAPS = 8
 ORE_CLICKS = 3
+GAINED_AREA = (0.0, 0.55, 0.2, 0.8)
 LOOKS = 6
 
 
@@ -125,7 +129,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
 
         try:
             WWOneTimeTask.run(self)
-            self.wait_in_team_and_world(time_out=10)
+            self.wait_in_team_and_world(time_out=10, esc=True)
             self._hud_at = time.monotonic()
             known = self._known_places(catalog, entry, map_id)
             located = self._locate(known, deadline)
@@ -255,14 +259,25 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
         return minimap_camera.read_camera(gray, box.center(), box.width / 2.0)
 
+    def _turn_for_reading(self, blanks: int) -> int:
+        """Bright ground can hide the coordinates; after a few blank readings another view shows them again."""
+        if blanks < TURN_AFTER_BLANKS or not self.in_team_and_world():
+            return blanks
+        self.send_key("d", down_time=0.12, after_sleep=0.15)
+        self.middle_click(down_time=0.1, after_sleep=0.65)
+        return 0
+
     def _locate(self, known: list[Place], deadline: float) -> tuple[Place, int, list[tuple[int, int, int]]] | None:
         readings: list[tuple[int, int, int]] = []
+        blanks = 0
         while True:
             self._check_stop(deadline)
+            blanks = self._turn_for_reading(blanks)
             self.next_frame()
             text = self._read_coord_text()
             self._check_hud(text)
             parsed = coordinates.parse(text)
+            blanks = blanks + 1 if parsed is None else 0
             if parsed is not None:
                 readings.append(parsed)
                 if len(readings) >= FIRST_READS:
@@ -281,35 +296,23 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     icons.append((cx, cy))
         return icons
 
-    def _drag_map(self, x1: float, y1: float, x2: float, y2: float) -> None:
-        interaction = self.executor.interaction
-        if isinstance(interaction, PostMessageInteraction):
-            # Task.move reports no button as held, and that would not drag anything.
-            def drag(x, y):
-                interaction.move(x, y, MK_LBUTTON)
-        else:
-            drag = self.move
-        x1, y1, x2, y2 = (int(round(value)) for value in (x1, y1, x2, y2))
-        self.move(x1, y1)
-        self.mouse_down(x1, y1, key="left")
-        try:
-            for step in range(1, 11):
-                drag(x1 + (x2 - x1) * step // 10, y1 + (y2 - y1) * step // 10)
-                self.sleep(0.03)
-            # Standing still before letting go keeps the map from sliding on.
-            self.sleep(0.2)
-        finally:
-            self.mouse_up(key="left")
-        self.sleep(0.5)
+    def _pan_map(self, x: float, y: float) -> None:
+        # The game takes a background drag for a click, but a click on an empty point centres the map there and
+        # mostly opens the marker panel. A second click only closes that panel; without one it would move the map.
+        self.click(int(round(x)), int(round(y)), after_sleep=0.8)
+        if self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=0.6):
+            self.click_relative(*MAP_CLOSE_PANEL, after_sleep=0.8)
 
-    def _close_map(self, deadline: float) -> None:
-        for _ in range(4):
-            self._check_stop(deadline)
-            self.send_key("esc", after_sleep=0.5)
-            self.next_frame()
-            if self.in_team_and_world() or coordinates.shown(self._read_coord_text()):
-                self._hud_at = time.monotonic()
-                return
+    def _close_map(self) -> None:
+        self.wait_in_team_and_world(time_out=MAP_OPEN_SECONDS, raise_if_not_found=False, esc=True)
+        self._hud_at = time.monotonic()
+
+    def _travel_button(self, time_out: float = PANEL_SECONDS):
+        button = self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=time_out)
+        # The Add button of the marker panel looks the same.
+        if button and any(NOT_TRAVEL.search(str(box.name)) for box in self.ocr(*TRAVEL_BUTTON_AREA) or []):
+            return None
+        return button
 
     def _wait_map_open(self, deadline: float) -> bool:
         limit = time.monotonic() + MAP_OPEN_SECONDS
@@ -333,7 +336,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         self._check_stop(deadline)
         self.send_key("m", after_sleep=1.0)
         if not self._wait_map_open(deadline):
-            self._close_map(deadline)
+            self._close_map()
             return None
         # Fixed zoom slider position: 1.10 px/m on a 1080p screen.
         self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
@@ -348,37 +351,46 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         )
         min_x, max_x = self.width * CLEAR_X[0], self.width * CLEAR_X[1]
         min_y, max_y = self.height * CLEAR_Y[0], self.height * CLEAR_Y[1]
-        mid_x, mid_y = (min_x + max_x) / 2.0, (min_y + max_y) / 2.0
-        max_dx, max_dy = self.width * MAX_DRAG_X, self.height * MAX_DRAG_Y
         bx, by = map_view.on_screen(view, here, beacon)
-        max_drags = SPARE_DRAGS + math.ceil(max(abs(mid_x - bx) / max_dx, abs(mid_y - by) / max_dy))
-        for drags in range(max_drags + 1):
+        max_pans = SPARE_PANS + math.ceil(
+            max(abs(bx - center[0]) / (center[0] - min_x), abs(by - center[1]) / (center[1] - min_y))
+        )
+        reach = 1.0
+        for pans in range(max_pans + 1):
             self._check_stop(deadline)
             bx, by = map_view.on_screen(view, here, beacon)
             if min_x <= bx <= max_x and min_y <= by <= max_y:
                 break
-            if drags >= max_drags:
-                self._close_map(deadline)
+            if pans >= max_pans:
+                self._close_map()
                 return None
-            dx = max(-max_dx, min(max_dx, mid_x - bx))
-            dy = max(-max_dy, min(max_dy, mid_y - by))
-            sx, sy = mid_x - dx / 2.0, mid_y - dy / 2.0
-            ex, ey = mid_x + dx / 2.0, mid_y + dy / 2.0
-            self._drag_map(sx, sy, ex, ey)
+            px, py = max(min_x, min(max_x, bx)), max(min_y, min(max_y, by))
+            px, py = center[0] + (px - center[0]) * reach, center[1] + (py - center[1]) * reach
+            # An icon under the pointer would open its own panel, so step towards the middle until it is clear.
+            for _ in range(6):
+                if all(math.dist((px, py), icon) >= ICON_CLEARANCE for icon in icons):
+                    break
+                px, py = px + (center[0] - px) * 0.12, py + (center[1] - py) * 0.12
+            self._pan_map(px, py)
             self.next_frame()
             icons = self._find_map_icons()
-            view = map_view.fit(icons, beacons, here, center, guess=view) or map_view.MapView(
-                view.scale, (view.origin[0] + (ex - sx), view.origin[1] + (ey - sy))
-            )
-        self.click(int(round(bx)), int(round(by)), after_sleep=0.8)
-        travel = self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=PANEL_SECONDS)
-        if not travel:
-            pop_up = self.find_feature("map_way_point", box="map_way_point_pop_up_box")
+            moved = map_view.MapView(view.scale, (view.origin[0] + center[0] - px, view.origin[1] + center[1] - py))
+            before, view = view, map_view.fit(icons, beacons, here, center, guess=moved) or moved
+            # Something of the game's own lay under that point if the map stayed, so click nearer to the middle.
+            if math.dist(before.origin, view.origin) < 5.0:
+                reach *= 0.7
+        # The first click may only close a panel that was still open.
+        for _ in range(2):
+            self.click(int(round(bx)), int(round(by)), after_sleep=0.8)
+            travel = self._travel_button()
+            pop_up = not travel and self.find_feature("map_way_point", box="map_way_point_pop_up_box")
             if pop_up:
                 self.click(pop_up[0], after_sleep=1.0)
-                travel = self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=PANEL_SECONDS)
+                travel = self._travel_button()
+            if travel:
+                break
         if not travel:
-            self._close_map(deadline)
+            self._close_map()
             return None
         # Never click any map button other than the teleport button.
         self.click(travel, after_sleep=1.0)
@@ -389,13 +401,16 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
 
     def _verify_arrival(self, beacon: Place, deadline: float) -> tuple[Place, int] | None:
         limit = time.monotonic() + ARRIVE_CHECK_SECONDS
+        blanks = 0
         while time.monotonic() < limit:
             self._check_stop(deadline)
+            blanks = self._turn_for_reading(blanks)
             self.next_frame()
             text = self._read_coord_text()
             if coordinates.shown(text):
                 self._hud_at = time.monotonic()
             parsed = coordinates.parse(text)
+            blanks = blanks + 1 if parsed is None else 0
             if parsed is not None:
                 place = coordinates.near(beacon, parsed[0], parsed[1])
                 if place.distance_to(beacon) <= ARRIVAL_METERS:
@@ -416,6 +431,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
     ) -> str:
         arrived_radius = ARRIVED if kind == "mob" else PICK_RADIUS
         walker.start(here, height, camp, time.monotonic(), arrived=arrived_radius)
+        # A trip or a fight turned the camera since the last walk.
+        walker.camera = self._read_camera()
         try:
             while True:
                 self._check_stop(deadline)
@@ -437,6 +454,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     if located is None:
                         return "give_up"
                     walker.start(located[0], located[1], camp, time.monotonic(), arrived=arrived_radius)
+                    walker.camera = self._read_camera()
                     continue
                 step = walker.step(now)
                 if step.kind in ("arrived", "give_up"):
@@ -467,11 +485,15 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             turn = _turn(step.heading - camera)
             if abs(turn) > 80.0:
                 self._stop_walking()
-                key, turned = ("s", 180) if abs(turn) > 135.0 else ("d", 90) if turn > 0 else ("a", -90)
-                self.send_key(key, down_time=0.05, after_sleep=0.15)
-                self.middle_click(down_time=0.1)
+                # Measured in the game: such a tap turns this far, and the camera takes 0.65 s to follow. Walking
+                # before that would go on the old way.
+                key, turned = ("s", 150) if abs(turn) > 135.0 else ("d", 70) if turn > 0 else ("a", -70)
+                self.send_key(key, down_time=0.12, after_sleep=0.15)
+                self.middle_click(down_time=0.1, after_sleep=0.65)
+                self.next_frame()
                 # The walker doubts sudden turns, but this one was made here.
-                walker.camera = _turn(camera + turned)
+                seen = self._read_camera()
+                walker.camera = _turn(camera + turned if seen is None else seen)
                 self._set_walking(True, sprint=False)
             else:
                 self._set_walking(True, sprint=can_sprint and abs(turn) <= 45.0)
@@ -525,10 +547,10 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             return "empty"
         self.combat_once(wait_combat_time=5, raise_if_not_found=False, target=False)
         self._hud_at = time.monotonic()
-        for _ in range(3):
+        # A second echo may lie behind the player, so look around again after each one.
+        for _ in range(4):
             self._check_stop(deadline)
-            dropped, has_more = self.yolo_find_echo(use_color=False, turn=True)
-            if not dropped or not has_more:
+            if not self.yolo_find_echo(use_color=False, turn=True)[0]:
                 break
         return "cleared"
 
@@ -565,6 +587,11 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self.next_frame()
         return False
 
+    def _gained(self, names: tuple[str, ...]) -> bool:
+        """Whether the game's pick-up list at the left edge shows a wanted name."""
+        texts = [_normalize(str(box.name)) for box in self.ocr(*GAINED_AREA) or []]
+        return any(name in text for text in texts for name in names)
+
     def _collect_camp(
         self,
         entry: WorldEntry,
@@ -576,8 +603,10 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         found_prompt: bool,
     ) -> str:
         steps = taps = 0
-        pressed = False
+        pressed = mined = False
         prompt_here = found_prompt
+        # The list still shows what the place before gave for a few seconds.
+        stale = entry.kind == "gather" and self._gained(names)
         try:
             while True:
                 self._check_stop(deadline)
@@ -612,7 +641,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                         return "collected"
                     continue
                 if steps >= MAX_STEPS:
-                    return "empty"
+                    return "collected" if mined else "empty"
                 if walker.camera is not None and walker.distance >= 2.0:
                     heading = math.degrees(math.atan2(camp.x - walker.here.x, walker.here.y - camp.y))
                 else:
@@ -623,6 +652,14 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 if entry.kind == "gather":
                     for _ in range(ORE_CLICKS):
                         self.click(key="left", after_sleep=0.25)
+                    # Ore has no F prompt: it breaks in stages, and each one goes straight into the bag.
+                    self.sleep(0.4)
+                    self.next_frame()
+                    gained = self._gained(names)
+                    stale = stale and gained
+                    if mined and not gained:
+                        return "collected"
+                    mined = gained and not stale
                 steps += 1
         finally:
             self._stop_walking()

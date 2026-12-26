@@ -2,13 +2,14 @@ import math
 import unittest
 from unittest.mock import Mock, patch
 
-from ok import Box, PostMessageInteraction
+from ok import Box
 
 from src.overworld.farming.catalog import Place, WorldCatalog
-from src.task.FarmWorldTask import COORD_BOX, FarmWorldTask
+from src.task.FarmWorldTask import COORD_BOX, TRAVEL_BUTTON_AREA, FarmWorldTask
 from src.task.WWOneTimeTask import WWOneTimeTask
 
 SCALE = 1.10
+MARKER = "marker"
 
 
 class World:
@@ -19,13 +20,12 @@ class World:
         self.x, self.y = map(float, start)
         self.camera = self.facing = 40.0
         self.now = 100.0
-        self.keys, self.map_open, self.origin, self.panel, self.held = set(), False, (960, 540), None, None
+        self.keys, self.map_open, self.origin, self.panel = set(), False, (960, 540), None
         self.beacons, self.locked = catalog.beacons[8], set(locked)
         self.left = set(entry.places[8])
-        self.travels, self.drags, self.fights = [], 0, 0
+        self.travels, self.pans, self.markers, self.fights = [], 0, 0, 0
         executor = task.executor
         executor.method.width, executor.method.height = 1920, 1080
-        executor.interaction = Mock(spec=PostMessageInteraction, move=self.move)
         task.config = {**task.default_config, "Target": entry.title, "Kind": entry.kind, "Map": 8, "Places to Visit": 4}
         task.key_config, task.info, task._enabled = {}, {}, True
         task.info_set = task.info.__setitem__
@@ -33,11 +33,12 @@ class World:
         task.next_frame = lambda: self.sleep(.05)
         task.sleep, task.ocr, task.in_combat = self.sleep, self.ocr, self.in_combat
         task.send_key, task.send_key_down, task.send_key_up = self.key, self.keys.add, self.keys.discard
-        task.mouse_down, task.mouse_up, task.move = self.mouse_down, self.mouse_up, lambda x, y: None
-        task.click, task.click_relative = self.click, Mock()
+        task.mouse_down = task.mouse_up = Mock()
+        task.click = self.click
+        task.click_relative = lambda x, y, **kwargs: x > 0.9 or self.click(x * 1920, y * 1080, **kwargs)
         task.middle_click = task.center_camera = self.recenter
         task.in_team_and_world = lambda: not self.map_open
-        task.wait_in_team_and_world = lambda **_: not self.map_open
+        task.wait_in_team_and_world = self.wait_world
         task.wait_feature = lambda name, **_: self.panel and Box(1500, 950, 60, 40, name=name)
         task.find_feature, task.find_one = self.icons, self.prompt
         task.combat_once, task.yolo_find_echo = self.fight, lambda **_: (False, False)
@@ -83,33 +84,38 @@ class World:
         spots = [self.screen(beacon) for beacon in self.beacons]
         return [Box(int(x) - 10, int(y) - 15, 20, 30) for x, y in spots if 192 < x < 1728 and 108 < y < 972]
 
-    def mouse_down(self, x=-1, y=-1, key="left"):
-        if key == "left":
-            self.held = (x, y)
-
-    def mouse_up(self, key="left"):
-        if key == "left":
-            self.drags += self.held is not None
-            self.held = None
-
-    def move(self, x, y, button=0):
-        if button and self.held:
-            self.origin = self.origin[0] + x - self.held[0], self.origin[1] + y - self.held[1]
-            self.held = (x, y)
+    def wait_world(self, esc=False, **_):
+        if esc and self.map_open:
+            self.key("esc", after_sleep=2)
+        return not self.map_open
 
     def click(self, x=-1, y=-1, after_sleep=0, **_):
-        if isinstance(x, Box):
+        if isinstance(x, Box) and self.panel == MARKER:
+            self.markers += 1
+        elif isinstance(x, Box):
             self.x, self.y = self.panel.x + 4.0, self.panel.y - 3.0
             self.travels.append(self.panel)
             self.map_open, self.panel = False, None
+        elif self.panel:
+            self.panel = None  # As in the game, a click beside an open panel only closes it.
+        elif self.map_open and (x < 395 and y < 330 or math.dist((x, y), (538, 216)) < 30 and self.icons("map_way_point")):
+            pass  # The game's banners, and one more spot that stands for the unexpected.
         elif self.map_open:
             hit = min(self.beacons, key=lambda beacon: math.dist(self.screen(beacon), (x, y)))
-            self.panel = hit if math.dist(self.screen(hit), (x, y)) < 20 and hit not in self.locked else None
+            if math.dist(self.screen(hit), (x, y)) < 20:
+                self.panel = None if hit in self.locked else hit
+            else:
+                self.pans += 1
+                # Outside the border the game centres the map without opening a panel.
+                self.panel = MARKER if self.pans % 3 else None
+                self.origin = (self.origin[0] + 960 - x, self.origin[1] + 540 - y)
         self.sleep(after_sleep)
 
     def ocr(self, *area, box=None, **_):
         if area == COORD_BOX:
             return [] if self.map_open else [Box(40, 1040, 300, 30, name=f"{self.at().x},{self.at().y},20 2026-12-25 08:06")]
+        if area == TRAVEL_BUTTON_AREA:
+            return [Box(1580, 995, 60, 25, name="Add" if self.panel == MARKER else "Fast Travel")]
         return [Box(1344, 545, 100, 20, name=self.entry.title.replace(" ", ""))]
 
     def prompt(self, *_, **__):
@@ -132,6 +138,7 @@ class TestFarmingWholeRun(unittest.TestCase):
         with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
             task.run()
         self.assertEqual(set(), world.keys)
+        self.assertEqual(0, world.markers)
         return task, world
 
     def test_mobs(self):
@@ -139,10 +146,10 @@ class TestFarmingWholeRun(unittest.TestCase):
         self.assertEqual((4, 0, 0), (task.info["Cleared"], task.info["Empty"], task.info["Not reached"]), task.info)
         self.assertGreaterEqual(len(world.travels), 1)
 
-    def test_a_long_way_needs_drags(self):
+    def test_a_long_way_moves_the_map(self):
         task, world = self.play("Vanguard Junrock", "mob", (6000, 6000))
         self.assertEqual(4, task.info["Cleared"], task.info)
-        self.assertGreaterEqual(world.drags, 1)
+        self.assertGreaterEqual(world.pans, 1)
 
     def test_locked_beacon(self):
         _, world = self.play("Vanguard Junrock", "mob", (-1175, 2126))
