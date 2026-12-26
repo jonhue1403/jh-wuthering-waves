@@ -88,6 +88,25 @@ class TestFarmWorldTask(unittest.TestCase):
         self.assertEqual(task.info["Cleared"], 0)
         self.assertIn("not found", task.info["Action"].lower())
 
+    def test_printed_coordinates_prove_the_world_without_a_team_list(self):
+        task = self._make_task()
+        del task.in_team_and_world
+        task.in_team = Mock(return_value=(False, -1, 1))
+        task.ocr.return_value = _ocr("11544,-3511,-5242026-12-26 16:09:13+8 H")
+        self.assertTrue(task.in_team_and_world())
+        task.ocr.return_value = []
+        self.assertFalse(task.in_team_and_world())
+
+    def test_start_outside_the_world_stops_with_a_reason(self):
+        task = self._make_task()
+        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8})
+        task.wait_in_team_and_world.return_value = None
+        self._run(task, _make_catalog([WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})]))
+        self.assertIn("open world", task.info["Action"])
+        self.assertFalse(task.wait_in_team_and_world.call_args.kwargs.get("raise_if_not_found", True))
+        task.log_error.assert_called_once()
+        task.send_key.assert_not_called()
+
     def test_mob_run_clears_one_camp_without_sprinting_near_goal(self):
         task = self._make_task()
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})

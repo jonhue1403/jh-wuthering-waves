@@ -8,6 +8,18 @@ from pathlib import Path
 from typing import Iterable, NamedTuple
 
 KINDS = ("mob", "gather", "chest")
+# One choice for every mob that drops the same material.
+GROUPS = {
+    "Warborn Core": (
+        "Wreckborn Siren", "Wreckborn Siren: Fractured",
+        "Wreck Shark", "Wreck Shark: Blast", "Wreck Shark: Swift",
+        "Iron Roar", "Iron Roar: Fractured",
+        "Ibar V2: Laser", "Ibar V2: Blast",
+        "Boomie Zoomie", "Boomie Zoomie: Fractured",
+        "Scavenging Miner", "Scavenging Miner: Fractured",
+        "R8-DIO LDR600", "R8-DIO LDR600: Fractured",
+    ),
+}
 
 
 class Place(NamedTuple):
@@ -33,6 +45,14 @@ class WorldEntry:
     @property
     def title(self) -> str:
         return self.english or self.chinese
+
+
+def _group(name: str, mobs: list[WorldEntry]) -> WorldEntry:
+    places: dict[int, dict[Place, None]] = {}
+    for mob in mobs:
+        for map_id, points in mob.places.items():
+            places.setdefault(map_id, {}).update(dict.fromkeys(points))
+    return WorldEntry("mob", name, "", mobs[0].picture, {map_id: tuple(points) for map_id, points in places.items()})
 
 
 @dataclass(frozen=True)
@@ -74,6 +94,8 @@ class WorldCatalog:
                 )
             else:
                 raise ValueError(f"Unknown line in the world list: {tag}")
+        entries += [_group(name, mobs) for name, names in GROUPS.items()
+                    if (mobs := [entry for entry in entries if entry.kind == "mob" and entry.english in names])]
         return cls(maps, {map_id: tuple(points) for map_id, points in beacons.items()}, tuple(entries))
 
     def on(self, map_id: int, search: str = "", kind: str | None = None) -> list[WorldEntry]:

@@ -4,6 +4,8 @@ Choose **Mobs**, **Plants & ores** or **Chests**, pick a map, search by English 
 The app fast travels to the unlocked beacon nearest to one of its places, walks there, and fights and picks up the
 echo, or presses F to collect. It then goes on to the next place.
 
+- **Warborn Core** in the list stands for all 15 mobs that drop it, and the task goes to the nearest of them each time.
+  More materials can be added to `GROUPS` in `src/overworld/farming/catalog.py`.
 - The game must be in English or Chinese, and in the open world. The position is read from the coordinates that the
   game prints bottom left, so they must be visible.
 - It stops after the chosen number of places, after an hour, when the team is defeated, or when the coordinates are
@@ -31,6 +33,8 @@ Good to know:
 - The game takes a background drag on its map for a click. The task therefore moves the map by clicking an empty point,
   which centres it there and opens the marker panel, and then closes the panel. It never presses **Add**.
 - Ore has no F prompt. It counts when the game's pick-up list at the left edge shows its name.
+- The task presses Esc only while it sees neither the team list nor the coordinates. If it cannot get back to the open
+  world within 10 seconds, it stops, says so and saves a screenshot.
 - Bright ground can hide the coordinates. The task then turns the camera until it can read them.
 - A place counts as empty when it was already defeated, mined or opened, and also when the thing is out of reach, for
   example on a cliff above.

@@ -3,7 +3,7 @@ from pathlib import Path
 
 import numpy as np
 
-from src.overworld.farming.catalog import KINDS, Place, WorldCatalog
+from src.overworld.farming.catalog import GROUPS, KINDS, Place, WorldCatalog
 from src.overworld.farming.coordinates import first, near, parse, shown
 from src.overworld.farming.minimap_camera import read_camera
 from src.overworld.farming.planner import Leg, camps, next_leg
@@ -44,6 +44,18 @@ class TestFarmingCore(unittest.TestCase):
         self.assertEqual(first([(81, 5213, 3), (81, 5213, 3)], known), Place(81, -5213))
         self.assertEqual(first([(81, 5213, 3), (81, 5213, 3)], [Place(0, 5000)]), Place(81, 5213))
         self.assertIsNone(first([(500, 1, 3), (81, 5213, 3)], known))
+
+    def test_a_material_joins_the_places_of_every_mob_that_drops_it(self):
+        catalog = WorldCatalog.load(ASSETS)
+        core = catalog.find("Warborn Core", "mob")
+        for name in GROUPS["Warborn Core"]:
+            mob = catalog.find(name, "mob")
+            self.assertIsNotNone(mob, name)
+            for map_id, places in mob.places.items():
+                self.assertLessEqual(set(places), set(core.places[map_id]), name)
+        self.assertEqual(len(core.places[8]), len(set(core.places[8])))
+        self.assertIn(core, catalog.on(8, "warborn", "mob"))
+        self.assertIsNone(WorldCatalog.parse(["map\t8\tMain"]).find("Warborn Core"))
 
     def test_mobs_are_grouped_into_camps_and_the_quickest_is_next(self):
         camp = [Place(0, 0), Place(5, 5), Place(-8, 3)]

@@ -146,6 +146,14 @@ class TestFarmingWholeRun(unittest.TestCase):
         self.assertEqual((4, 0, 0), (task.info["Cleared"], task.info["Empty"], task.info["Not reached"]), task.info)
         self.assertGreaterEqual(len(world.travels), 1)
 
+    def test_every_mob_of_a_material(self):
+        # Where a real run was started, under water in the area these mobs live in.
+        task, world = self.play("Warborn Core", "mob", (11544, -3511))
+        # One fight can clear the camp beside it too, which is then empty.
+        self.assertGreaterEqual(task.info["Cleared"], 3, task.info)
+        self.assertEqual(4, task.info["Cleared"] + task.info["Empty"], task.info)
+        self.assertEqual([], world.travels)
+
     def test_a_long_way_moves_the_map(self):
         task, world = self.play("Vanguard Junrock", "mob", (6000, 6000))
         self.assertEqual(4, task.info["Cleared"], task.info)

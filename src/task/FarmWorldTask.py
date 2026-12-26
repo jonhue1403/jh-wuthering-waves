@@ -129,7 +129,12 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
 
         try:
             WWOneTimeTask.run(self)
-            self.wait_in_team_and_world(time_out=10, esc=True)
+            if not self.wait_in_team_and_world(time_out=10, raise_if_not_found=False, esc=True):
+                message = "Not in the open world; close every menu and start again"
+                self._report(message, kind, done, empty, unreached)
+                # Notifying also saves a screenshot of what was in the way.
+                self.log_error(message, notify=True)
+                return
             self._hud_at = time.monotonic()
             known = self._known_places(catalog, entry, map_id)
             located = self._locate(known, deadline)
@@ -244,6 +249,11 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self._hud_at = now
         elif now - self._hud_at > UNREADABLE_SECONDS:
             raise _StopRun("Coordinates disappeared; stopped")
+
+    def in_team_and_world(self):
+        # The team list is not always recognised, and pressing Esc then opens the menu over the world. Every menu
+        # hides the printed coordinates, so they prove the world as well.
+        return super().in_team_and_world() or coordinates.shown(self._read_coord_text())
 
     def _read_coord_text(self) -> str:
         boxes = sorted(self.ocr(*COORD_BOX) or [], key=lambda box: box.x)
