@@ -10,7 +10,9 @@ if __name__ == '__main__':
             logging.warning("Unable to install the portable launcher. The CMD still works. %s", error)
 
     from config import config
+    from src.gui.branding import apply_branding
     from ok import OK
 
+    apply_branding(config)
     ok = OK(config)
     ok.start()

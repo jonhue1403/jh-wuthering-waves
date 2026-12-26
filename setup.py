@@ -34,12 +34,11 @@ base_dir = "src"
 extensions = find_pyx_packages(base_dir)
 
 setuptools.setup(
-    name="ok-ww",
+    name="jh-wuwa",
     version="0.0.1",
-    author="ok-oldking",
-    author_email="firedcto@gmail.com",
-    description="Automation with Computer Vision for Python",
-    url="https://github.com/ok-oldking/ok-script",
+    author="jonhue1403",
+    description="JH WuWa - personal Wuthering Waves automation fork",
+    url="https://github.com/jonhue1403/jh-wuthering-waves",
     packages=setuptools.find_packages(),
     include_package_data=True,
     classifiers=[
