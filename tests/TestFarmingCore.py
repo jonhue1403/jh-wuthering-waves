@@ -47,6 +47,10 @@ class TestFarmingCore(unittest.TestCase):
 
     def test_a_material_joins_the_places_of_every_mob_that_drops_it(self):
         catalog = WorldCatalog.load(ASSETS)
+        for group in ("Mech Core", "Exoswarm Core"):
+            self.assertIn(906, catalog.find(group, "mob").places)
+            for name in GROUPS[group]:
+                self.assertIsNotNone(catalog.find(name, "mob"), name)
         core = catalog.find("Warborn Core", "mob")
         for name in GROUPS["Warborn Core"]:
             mob = catalog.find(name, "mob")

@@ -20,7 +20,9 @@ from src.task.task_icons import task_icon
 COORD_BOX = (0.0, 0.955, 0.25, 1.0)
 MAP_ICON_AREA = (0.1, 0.1, 0.9, 0.9)
 MAP_ZOOM_SLIDER = (0.943, 0.515)
+# Pixels per metre at MAP_ZOOM_SLIDER on a 1080p screen. ponytail: other maps are unmeasured and use the main map's.
 MAP_SCALE_1080 = 1.10
+MAP_SCALES_1080 = {906: 0.993}
 MAP_OPEN_GRACE_SECONDS = 3.0
 CLEAR_X = (0.28, 0.85)  # The task banners at the left take clicks.
 CLEAR_Y = (0.2, 0.85)
@@ -94,6 +96,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         })
         self.config_type["Kind"] = {"type": "drop_down", "options": list(KINDS)}
         self._hud_at = 0.0
+        self._map_scale = MAP_SCALE_1080
         self._fight_at = 0.0
         self._esc_at = 0.0
         self._won_at: Place | None = None
@@ -169,6 +172,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 known = self._known_places(catalog, entry, map_id)
                 here = coordinates.first(readings[-(FIRST_READS + 2):], known) or here
 
+            self._map_scale = MAP_SCALES_1080.get(map_id, MAP_SCALE_1080)
             beacons = list(catalog.beacons.get(map_id, ()))
             radius = planner.CAMP_RADIUS if kind == "mob" else 0.0
             remaining = planner.camps(entry.places[map_id], radius)
@@ -189,6 +193,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     self._report("Fast travelling", kind, done, empty, unreached)
                     arrived = self._travel(leg.beacon, here, beacons, deadline)
                     if arrived == LOCKED:
+                        self.log_info(f"locked beacon {leg.beacon.x},{leg.beacon.y}")
                         beacons.remove(leg.beacon)
                         continue
                     if arrived is None:
@@ -399,10 +404,9 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             if not self._wait_map_open(deadline):
                 self._close_map()
                 return None
-            # Fixed zoom slider position: 1.10 px/m on a 1080p screen.
             self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
             self.next_frame()
-            guess = map_view.MapView(MAP_SCALE_1080 * self.height / 1080.0, center)
+            guess = map_view.MapView(self._map_scale * self.height / 1080.0, center)
             icons = self._find_map_icons()
             view = (
                 map_view.fit(icons, beacons, here, center, guess=guess)

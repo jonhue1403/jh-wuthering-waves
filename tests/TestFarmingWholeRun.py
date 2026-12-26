@@ -10,29 +10,33 @@ from src.overworld.farming.catalog import Place, WorldCatalog
 from src.task.FarmWorldTask import COORD_BOX, TRAVEL_BUTTON_AREA, FarmWorldTask
 from src.task.WWOneTimeTask import WWOneTimeTask
 
-SCALE = 1.10
+SCALES = {8: 1.10, 906: 0.993}  # Pixels per metre, measured on the real maps.
+# Beacons inside Startorch Academy that the map shows and the world list does not have.
+UNLISTED = {906: [Place(-755, -5598), Place(-673, -5584), Place(-385, -5531), Place(-595, -5463)]}
 MARKER = "marker"
 
 
 class World:
     """A flat world with the real places and beacons, played through the inputs the task sends."""
 
-    def __init__(self, task, catalog, entry, start, locked=(), dead=()):
+    def __init__(self, task, catalog, entry, start, locked=(), dead=(), map_id=8):
+        self.scale, self.unlisted = SCALES[map_id], UNLISTED.get(map_id, [])
         self.task, self.entry = task, entry
         self.x, self.y = map(float, start)
         self.camera = self.facing = 40.0
         self.now = 100.0
         self.keys, self.map_open, self.origin, self.panel = set(), False, (960, 540), None
-        self.beacons, self.locked = catalog.beacons[8], set(locked)
+        self.beacons, self.locked = catalog.beacons[map_id], set(locked)
         self.dead, self.clicked, self.unbeatable = set(dead), [], set()
         self.popup_at, self.popup, self.reach, self.maps = None, False, 12, 0
-        task._is_locked = lambda x, y: min(self.beacons, key=lambda b: math.dist(self.screen(b), (x, y))) in self.locked
-        self.left = set(entry.places[8])
+        task._is_locked = lambda x, y: min(self.beacons, key=lambda b: math.dist(self.screen(b), (x, y))) in self.locked or min(
+            math.dist(self.screen(b), (x, y)) for b in self.beacons) > 40  # The bare map looks locked too.
+        self.left = set(entry.places[map_id])
         self.travels, self.pans, self.markers, self.fights = [], 0, 0, 0
         executor = task.executor
         executor.method.width, executor.method.height = 1920, 1080
         executor.frame = np.zeros((1080, 1920, 3), np.uint8)
-        task.config = {**task.default_config, "Target": entry.title, "Kind": entry.kind, "Map": 8, "Places to Visit": 4}
+        task.config = {**task.default_config, "Target": entry.title, "Kind": entry.kind, "Map": map_id, "Places to Visit": 4}
         task.key_config, task.info, task._enabled = {}, {}, True
         task.info_set = task.info.__setitem__
         task.log_error = task.log_info = Mock()
@@ -86,12 +90,12 @@ class World:
         return min(self.left, key=self.at().distance_to)
 
     def screen(self, place):
-        return self.origin[0] + SCALE * (place.x - self.x), self.origin[1] + SCALE * (place.y - self.y)
+        return self.origin[0] + self.scale * (place.x - self.x), self.origin[1] + self.scale * (place.y - self.y)
 
     def icons(self, name, box=None, **_):
         if name != "map_way_point" or isinstance(box, str) or not self.map_open:
             return []
-        spots = [self.screen(beacon) for beacon in self.beacons]
+        spots = [self.screen(beacon) for beacon in [*self.beacons, *self.unlisted]]
         return [Box(int(x) - 10, int(y) - 15, 20, 30) for x, y in spots if 192 < x < 1728 and 108 < y < 972]
 
     def wait_world(self, esc=False, **_):
@@ -151,10 +155,10 @@ class World:
 
 
 class TestFarmingWholeRun(unittest.TestCase):
-    def play(self, title, kind, start, locked=(), dead=()):
+    def play(self, title, kind, start, locked=(), dead=(), map_id=8):
         catalog = WorldCatalog.load()
         task = FarmWorldTask(executor=Mock(), app=Mock())
-        world = World(task, catalog, catalog.find(title, kind), start, locked, dead)
+        world = World(task, catalog, catalog.find(title, kind), start, locked, dead, map_id)
         with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
             task.run()
         self.assertEqual(set(), world.keys)
@@ -188,6 +192,15 @@ class TestFarmingWholeRun(unittest.TestCase):
         near = sorted(WorldCatalog.load().beacons[8], key=Place(6000, 6000).distance_to)[:6]
         task, world = self.play("Vanguard Junrock", "mob", (6000, 6000), locked=near)
         self.assertNotIn("Too many", task.info["Action"])
+
+    def test_a_map_with_another_scale(self):
+        # Lahai-Roi is drawn smaller: beacons were looked for in the wrong place, and it took 90 map moves to no trip.
+        for start in ((-931, -5345), (-1164, -5136), (-1378, -5460)):
+            with self.subTest(start=start):
+                task, world = self.play("Mech Core", "mob", start, map_id=906)
+                self.assertEqual(4, task.info["Cleared"], task.info)
+                self.assertGreaterEqual(len(world.travels), 1)
+                self.assertLess(world.pans, 10)
 
     def test_locked_beacons_do_not_close_the_map(self):
         # After a defeat the team stood 15 km away, and each of seven locked beacons cost its own way over the map.

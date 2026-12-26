@@ -19,6 +19,13 @@ GROUPS = {
         "Scavenging Miner", "Scavenging Miner: Fractured",
         "R8-DIO LDR600", "R8-DIO LDR600: Fractured",
     ),
+    "Mech Core": (
+        "Twin Nova: Nebulous Cannon", "Twin Nova: Collapsar Blade", "Spacetrek Explorer", "Geospider S4",
+    ),
+    "Exoswarm Core": (  # Flora Drone drops it too, but the world list has no places for it.
+        "Flora Reindeer", "Mining Reindeer", "Ironhoof", "Sabercat Reaver", "Sabercat Prowler",
+        "Mining Drone", "Kronablight", "Glommoth", "Voidwing Moth",
+    ),
 }
 
 

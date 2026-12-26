@@ -5,6 +5,8 @@ The app fast travels to the unlocked beacon nearest to one of its places, walks 
 echo, or presses F to collect. It then goes on to the next place.
 
 - **Warborn Core** in the list stands for all 15 mobs that drop it, and the task goes to the nearest of them each time.
+- **Mech Core** (four mobs) and **Exoswarm Core** (nine) work in the same way. Most of these mobs are in Lahai-Roi, and the task
+  cannot change maps, so travel there first.
   More materials can be added to `GROUPS` in `src/overworld/farming/catalog.py`.
 - The game must be in English or Chinese, and in the open world. The position is read from the coordinates that the
   game prints bottom left, so they must be visible.
