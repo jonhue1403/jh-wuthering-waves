@@ -1,0 +1,687 @@
+"""One-time task that farms a chosen mob, plant, ore or chest from the world catalogue."""
+
+from __future__ import annotations
+
+import math
+import re
+import time
+
+import cv2
+from ok import TaskDisabledException
+
+from src.overworld.farming import coordinates, map_view, minimap_camera, planner
+from src.overworld.farming.catalog import KINDS, Place, WorldCatalog, WorldEntry
+from src.overworld.farming.walker import ARRIVED, NEAR_ITEM, Step, Walker
+from src.overworld.farming.way_around import WayAround
+from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, CharRevivedException
+from src.task.WWOneTimeTask import WWOneTimeTask
+from src.task.task_icons import task_icon
+
+COORD_BOX = (0.0, 0.955, 0.25, 1.0)
+MAP_ICON_AREA = (0.1, 0.1, 0.9, 0.9)
+MAP_ZOOM_SLIDER = (0.943, 0.515)
+MAP_SCALE_1080 = 1.10
+MAP_OPEN_GRACE_SECONDS = 3.0
+CLEAR_X = (0.28, 0.85)  # The task banners at the left take clicks.
+CLEAR_Y = (0.2, 0.85)
+MAP_CLOSE_PANEL = (0.365, 0.278)
+SPARE_PANS = 8
+ICON_CLEARANCE = 45.0
+TRAVEL_BUTTON_AREA = (0.66, 0.88, 1.0, 1.0)
+NOT_TRAVEL = re.compile("add|remove|添加|删除", re.IGNORECASE)
+MAX_BAD_BEACONS = 4
+FIRST_READS = 3
+MAX_DURATION_SECONDS = 3600.0
+UNREADABLE_SECONDS = 15.0
+TURN_AFTER_BLANKS = 4
+MAP_OPEN_SECONDS = 15.0
+PANEL_SECONDS = 3.0
+TRAVEL_TIMEOUT_SECONDS = 60.0
+ARRIVE_CHECK_SECONDS = 10.0
+ARRIVAL_METERS = 60.0
+SPRINT_DISTANCE = 15.0
+ENGAGE_DISTANCE = 25.0
+PICK_RADIUS = 3.0
+MAX_STEPS = 9
+MAX_TAPS = 8
+ORE_CLICKS = 3
+GAINED_AREA = (0.0, 0.55, 0.2, 0.8)
+LOOKS = 6
+
+
+def _turn(degrees: float) -> float:
+    return (degrees % 360.0 + 540.0) % 360.0 - 180.0
+
+
+def _normalize(text: str) -> str:
+    return "".join(text.split()).casefold()
+
+
+def _prompt_names(entry: WorldEntry) -> tuple[str, ...]:
+    return tuple(norm for name in (entry.english, entry.chinese) if (norm := _normalize(name)))
+
+
+class _StopRun(Exception):
+    """Internal signal for clean task termination."""
+
+
+class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
+    """Fast travel near a chosen entry, walk to each place, and fight or collect."""
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.name = "Farm World"
+        self.description = "Fast travel near a chosen mob, plant, ore or chest, walk there, and fight or collect it."
+        self.icon = task_icon("map")
+        self.default_config.update({
+            "Target": "",
+            "Kind": "mob",
+            "Map": 0,
+            "Places to Visit": 5,
+        })
+        self.config_description.update({
+            "Target": "Exact English or Chinese name of the mob, plant, ore or chest.",
+            "Kind": "Entry type: mob, gather or chest.",
+            "Map": "Map ID to farm; 0 detects the map from your coordinates.",
+            "Places to Visit": "Number of places to visit before stopping (1 to 100).",
+        })
+        self.config_type["Kind"] = {"type": "drop_down", "options": list(KINDS)}
+        self._hud_at = 0.0
+        self._walking_w = False
+        self._sprinting = False
+
+    def validate_config(self, key, value):
+        if key == "Kind" and value not in KINDS:
+            return f"Kind must be one of {', '.join(KINDS)}."
+        if key == "Places to Visit" and not 1 <= int(value) <= 100:
+            return "Places to Visit must be between 1 and 100."
+        if key == "Map" and int(value) < 0:
+            return "Map must be 0 or a positive map ID."
+
+    def run(self):
+        target = (self.config.get("Target") or "").strip()
+        kind = self.config.get("Kind", "mob")
+        map_id = int(self.config.get("Map", 0) or 0)
+        stops = int(self.config.get("Places to Visit", 5))
+        if kind not in KINDS:
+            raise ValueError(f"Unknown kind: {kind}")
+        if not 1 <= stops <= 100:
+            raise ValueError("Places to Visit must be between 1 and 100")
+
+        done = empty = unreached = 0
+        self._walking_w = False
+        self._sprinting = False
+        catalog = WorldCatalog.load()
+        entry = catalog.find(target, kind=kind)
+        if entry is None:
+            self._report(f"Target not found: {target}", kind, done, empty, unreached)
+            self.log_error(f"Target not found: {target}")
+            return
+        if map_id != 0 and map_id not in entry.places:
+            self._report(f"{entry.title} has no places on map {map_id}", kind, done, empty, unreached)
+            self.log_error(f"{entry.title} has no places on map {map_id}")
+            return
+
+        names = _prompt_names(entry)
+        deadline = time.monotonic() + MAX_DURATION_SECONDS
+        self._hud_at = time.monotonic()
+        self._report("Starting", kind, done, empty, unreached)
+
+        try:
+            WWOneTimeTask.run(self)
+            self.wait_in_team_and_world(time_out=10, esc=True)
+            self._hud_at = time.monotonic()
+            known = self._known_places(catalog, entry, map_id)
+            located = self._locate(known, deadline)
+            if located is None:
+                return
+            here, height, readings = located
+            if map_id == 0:
+                map_id = catalog.likely_map(readings[-1], next(iter(entry.places)))
+                if map_id not in entry.places:
+                    self._report(f"Not on a map with {entry.title}", kind, done, empty, unreached)
+                    self.log_error(f"Not on a map with {entry.title}")
+                    return
+                known = self._known_places(catalog, entry, map_id)
+                here = coordinates.first(readings[-(FIRST_READS + 2):], known) or here
+
+            beacons = list(catalog.beacons.get(map_id, ()))
+            radius = planner.CAMP_RADIUS if kind == "mob" else 0.0
+            remaining = planner.camps(entry.places[map_id], radius)
+            walker = Walker(WayAround())
+            bad_beacons = 0
+
+            while done + empty + unreached < stops:
+                self._check_stop(deadline)
+                leg = planner.next_leg(here, remaining, beacons)
+                if leg is None:
+                    self._report("No reachable places left", kind, done, empty, unreached)
+                    break
+                if leg.beacon is not None:
+                    self._report("Fast travelling", kind, done, empty, unreached)
+                    arrived = self._travel(leg.beacon, here, beacons, deadline)
+                    if arrived is None:
+                        beacons.remove(leg.beacon)
+                        bad_beacons += 1
+                        if bad_beacons >= MAX_BAD_BEACONS:
+                            self._report("Too many failed beacons; stopped", kind, done, empty, unreached)
+                            break
+                        located = self._locate(known, deadline)
+                        if located is None:
+                            break
+                        here, height, _ = located
+                        continue
+                    bad_beacons = 0
+                    here, height = arrived
+                    self._hud_at = time.monotonic()
+
+                self._report(f"Walking to {entry.title}", kind, done, empty, unreached)
+                status = self._walk(walker, here, height, leg.camp, kind, names, known, deadline)
+                here, height = walker.here, walker.height
+                if status == "give_up":
+                    unreached += 1
+                    remaining.remove(leg.camp)
+                    self._report("Could not reach place", kind, done, empty, unreached)
+                    continue
+
+                if kind == "mob":
+                    self._report(f"Clearing {entry.title}", kind, done, empty, unreached)
+                    outcome = self._clear_camp(deadline, in_combat=status == "combat")
+                else:
+                    self._report(f"Collecting {entry.title}", kind, done, empty, unreached)
+                    outcome = self._collect_camp(entry, names, walker, leg.camp, known, deadline, status == "prompt")
+                    here, height = walker.here, walker.height
+                remaining.remove(leg.camp)
+                if outcome in ("cleared", "collected"):
+                    done += 1
+                elif outcome == "empty":
+                    empty += 1
+                else:
+                    unreached += 1
+                self._report(f"Finished place ({outcome})", kind, done, empty, unreached)
+                if outcome == "cleared" and done + empty + unreached < stops:
+                    located = self._locate(known, deadline)
+                    if located is None:
+                        break
+                    here, height, _ = located
+
+            if done + empty + unreached >= stops:
+                self._report(f"Reached {stops} places", kind, done, empty, unreached)
+        except CharDeadException as exc:
+            self._release_inputs()
+            if not isinstance(exc, CharRevivedException):
+                self.revive_action()
+            self._report("Team defeated; stopped", kind, done, empty, unreached)
+        except TaskDisabledException:
+            self._report("Stopped", kind, done, empty, unreached)
+        except _StopRun as exc:
+            self._report(str(exc), kind, done, empty, unreached)
+        finally:
+            self._release_inputs()
+
+    def _report(self, action: str, kind: str, done: int, empty: int, unreached: int) -> None:
+        self.info_set("Cleared" if kind == "mob" else "Collected", done)
+        self.info_set("Empty", empty)
+        self.info_set("Not reached", unreached)
+        self.info_set("Action", action)
+
+    def _known_places(self, catalog: WorldCatalog, entry: WorldEntry, map_id: int) -> list[Place]:
+        if map_id != 0:
+            return list(entry.places[map_id]) + list(catalog.beacons.get(map_id, ()))
+        places = [place for group in entry.places.values() for place in group]
+        beacons = [beacon for group in catalog.beacons.values() for beacon in group]
+        return places + beacons
+
+    def _check_stop(self, deadline: float) -> None:
+        if not self.enabled:
+            raise TaskDisabledException()
+        if time.monotonic() >= deadline:
+            raise _StopRun("Time limit reached")
+
+    def _check_hud(self, text: str) -> None:
+        now = time.monotonic()
+        if coordinates.shown(text):
+            self._hud_at = now
+        elif now - self._hud_at > UNREADABLE_SECONDS:
+            raise _StopRun("Coordinates disappeared; stopped")
+
+    def _read_coord_text(self) -> str:
+        boxes = sorted(self.ocr(*COORD_BOX) or [], key=lambda box: box.x)
+        return " ".join(str(box.name).strip() for box in boxes if str(box.name).strip())
+
+    def _read_camera(self) -> float | None:
+        frame = self.frame
+        if frame is None:
+            return None
+        box = self.get_box_by_name("box_minimap")
+        if box is None:
+            return None
+        gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY) if frame.ndim == 3 else frame
+        return minimap_camera.read_camera(gray, box.center(), box.width / 2.0)
+
+    def _turn_for_reading(self, blanks: int) -> int:
+        """Bright ground can hide the coordinates; after a few blank readings another view shows them again."""
+        if blanks < TURN_AFTER_BLANKS or not self.in_team_and_world():
+            return blanks
+        self.send_key("d", down_time=0.12, after_sleep=0.15)
+        self.middle_click(down_time=0.1, after_sleep=0.65)
+        return 0
+
+    def _locate(self, known: list[Place], deadline: float) -> tuple[Place, int, list[tuple[int, int, int]]] | None:
+        readings: list[tuple[int, int, int]] = []
+        blanks = 0
+        while True:
+            self._check_stop(deadline)
+            blanks = self._turn_for_reading(blanks)
+            self.next_frame()
+            text = self._read_coord_text()
+            self._check_hud(text)
+            parsed = coordinates.parse(text)
+            blanks = blanks + 1 if parsed is None else 0
+            if parsed is not None:
+                readings.append(parsed)
+                if len(readings) >= FIRST_READS:
+                    place = coordinates.first(readings[-(FIRST_READS + 2):], known)
+                    if place is not None:
+                        return place, readings[-1][2], readings
+            self.sleep(0.2)
+
+    def _find_map_icons(self) -> list[tuple[float, float]]:
+        area = self.box_of_screen(*MAP_ICON_AREA)
+        icons: list[tuple[float, float]] = []
+        for name in ("map_way_point", "map_way_point_big"):
+            for box in self.find_feature(name, box=area, threshold=0.6) or []:
+                cx, cy = box.center()
+                if all(abs(cx - ox) > 20 or abs(cy - oy) > 20 for ox, oy in icons):
+                    icons.append((cx, cy))
+        return icons
+
+    def _pan_map(self, x: float, y: float) -> None:
+        # The game takes a background drag for a click, but a click on an empty point centres the map there and
+        # mostly opens the marker panel. A second click only closes that panel; without one it would move the map.
+        self.click(int(round(x)), int(round(y)), after_sleep=0.8)
+        if self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=0.6):
+            self.click_relative(*MAP_CLOSE_PANEL, after_sleep=0.8)
+
+    def _close_map(self) -> None:
+        self.wait_in_team_and_world(time_out=MAP_OPEN_SECONDS, raise_if_not_found=False, esc=True)
+        self._hud_at = time.monotonic()
+
+    def _travel_button(self, time_out: float = PANEL_SECONDS):
+        button = self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=time_out)
+        # The Add button of the marker panel looks the same.
+        if button and any(NOT_TRAVEL.search(str(box.name)) for box in self.ocr(*TRAVEL_BUTTON_AREA) or []):
+            return None
+        return button
+
+    def _wait_map_open(self, deadline: float) -> bool:
+        limit = time.monotonic() + MAP_OPEN_SECONDS
+        left_world_at = None
+        while time.monotonic() < limit:
+            self._check_stop(deadline)
+            self.next_frame()
+            if self.in_team_and_world():
+                left_world_at = None
+            else:
+                if left_world_at is None:
+                    left_world_at = time.monotonic()
+                if self._find_map_icons() or time.monotonic() - left_world_at >= MAP_OPEN_GRACE_SECONDS:
+                    return True
+            self.sleep(0.2)
+        return False
+
+    def _travel(
+        self, beacon: Place, here: Place, beacons: list[Place], deadline: float
+    ) -> tuple[Place, int] | None:
+        self._check_stop(deadline)
+        self.send_key("m", after_sleep=1.0)
+        if not self._wait_map_open(deadline):
+            self._close_map()
+            return None
+        # Fixed zoom slider position: 1.10 px/m on a 1080p screen.
+        self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
+        self.next_frame()
+        center = (self.width / 2.0, self.height / 2.0)
+        guess = map_view.MapView(MAP_SCALE_1080 * self.height / 1080.0, center)
+        icons = self._find_map_icons()
+        view = (
+            map_view.fit(icons, beacons, here, center, guess=guess)
+            or map_view.fit(icons, beacons, here, center)
+            or guess
+        )
+        min_x, max_x = self.width * CLEAR_X[0], self.width * CLEAR_X[1]
+        min_y, max_y = self.height * CLEAR_Y[0], self.height * CLEAR_Y[1]
+        bx, by = map_view.on_screen(view, here, beacon)
+        max_pans = SPARE_PANS + math.ceil(
+            max(abs(bx - center[0]) / (center[0] - min_x), abs(by - center[1]) / (center[1] - min_y))
+        )
+        reach = 1.0
+        for pans in range(max_pans + 1):
+            self._check_stop(deadline)
+            bx, by = map_view.on_screen(view, here, beacon)
+            if min_x <= bx <= max_x and min_y <= by <= max_y:
+                break
+            if pans >= max_pans:
+                self._close_map()
+                return None
+            px, py = max(min_x, min(max_x, bx)), max(min_y, min(max_y, by))
+            px, py = center[0] + (px - center[0]) * reach, center[1] + (py - center[1]) * reach
+            # An icon under the pointer would open its own panel, so step towards the middle until it is clear.
+            for _ in range(6):
+                if all(math.dist((px, py), icon) >= ICON_CLEARANCE for icon in icons):
+                    break
+                px, py = px + (center[0] - px) * 0.12, py + (center[1] - py) * 0.12
+            self._pan_map(px, py)
+            self.next_frame()
+            icons = self._find_map_icons()
+            moved = map_view.MapView(view.scale, (view.origin[0] + center[0] - px, view.origin[1] + center[1] - py))
+            before, view = view, map_view.fit(icons, beacons, here, center, guess=moved) or moved
+            # Something of the game's own lay under that point if the map stayed, so click nearer to the middle.
+            if math.dist(before.origin, view.origin) < 5.0:
+                reach *= 0.7
+        # The first click may only close a panel that was still open.
+        for _ in range(2):
+            self.click(int(round(bx)), int(round(by)), after_sleep=0.8)
+            travel = self._travel_button()
+            pop_up = not travel and self.find_feature("map_way_point", box="map_way_point_pop_up_box")
+            if pop_up:
+                self.click(pop_up[0], after_sleep=1.0)
+                travel = self._travel_button()
+            if travel:
+                break
+        if not travel:
+            self._close_map()
+            return None
+        # Never click any map button other than the teleport button.
+        self.click(travel, after_sleep=1.0)
+        if not self.wait_in_team_and_world(time_out=TRAVEL_TIMEOUT_SECONDS, raise_if_not_found=False):
+            return None
+        self._hud_at = time.monotonic()
+        return self._verify_arrival(beacon, deadline)
+
+    def _verify_arrival(self, beacon: Place, deadline: float) -> tuple[Place, int] | None:
+        limit = time.monotonic() + ARRIVE_CHECK_SECONDS
+        blanks = 0
+        while time.monotonic() < limit:
+            self._check_stop(deadline)
+            blanks = self._turn_for_reading(blanks)
+            self.next_frame()
+            text = self._read_coord_text()
+            if coordinates.shown(text):
+                self._hud_at = time.monotonic()
+            parsed = coordinates.parse(text)
+            blanks = blanks + 1 if parsed is None else 0
+            if parsed is not None:
+                place = coordinates.near(beacon, parsed[0], parsed[1])
+                if place.distance_to(beacon) <= ARRIVAL_METERS:
+                    return place, parsed[2]
+            self.sleep(0.3)
+        return None
+
+    def _walk(
+        self,
+        walker: Walker,
+        here: Place,
+        height: int,
+        camp: Place,
+        kind: str,
+        names: tuple[str, ...],
+        known: list[Place],
+        deadline: float,
+    ) -> str:
+        arrived_radius = ARRIVED if kind == "mob" else PICK_RADIUS
+        walker.start(here, height, camp, time.monotonic(), arrived=arrived_radius)
+        # A trip or a fight turned the camera since the last walk.
+        walker.camera = self._read_camera()
+        try:
+            while True:
+                self._check_stop(deadline)
+                self.next_frame()
+                text = self._read_coord_text()
+                self._check_hud(text)
+                camera = self._read_camera()
+                now = time.monotonic()
+                walker.saw(text, camera, now)
+                if kind != "mob" and walker.distance < NEAR_ITEM and self._has_wanted_prompt(names):
+                    return "prompt"
+                if self.in_combat():
+                    if kind == "mob" and walker.distance <= ENGAGE_DISTANCE:
+                        return "combat"
+                    self._stop_walking()
+                    self.combat_once(wait_combat_time=1, raise_if_not_found=False, target=False)
+                    self._hud_at = time.monotonic()
+                    located = self._locate(known, deadline)
+                    if located is None:
+                        return "give_up"
+                    walker.start(located[0], located[1], camp, time.monotonic(), arrived=arrived_radius)
+                    walker.camera = self._read_camera()
+                    continue
+                step = walker.step(now)
+                if step.kind in ("arrived", "give_up"):
+                    return step.kind
+                self._apply_step(step, walker)
+        finally:
+            self._stop_walking()
+
+    def _apply_step(self, step: Step, walker: Walker) -> None:
+        camera, distance = walker.camera, walker.distance
+        if step.kind == "wait":
+            self._stop_walking()
+            self.sleep(0.2)
+            return
+        if step.kind == "jump":
+            self.send_key(self.key_config.get("Jump Key", "space"), down_time=0.05, after_sleep=0.1)
+            return
+        if step.kind == "release":
+            self._stop_walking()
+            self.send_key_down("s")
+            try:
+                self.sleep(0.3)
+            finally:
+                self.send_key_up("s")
+            return
+        can_sprint = distance >= SPRINT_DISTANCE
+        if camera is not None:
+            turn = _turn(step.heading - camera)
+            if abs(turn) > 80.0:
+                self._stop_walking()
+                # Measured in the game: such a tap turns this far, and the camera takes 0.65 s to follow. Walking
+                # before that would go on the old way.
+                key, turned = ("s", 150) if abs(turn) > 135.0 else ("d", 70) if turn > 0 else ("a", -70)
+                self.send_key(key, down_time=0.12, after_sleep=0.15)
+                self.middle_click(down_time=0.1, after_sleep=0.65)
+                self.next_frame()
+                # The walker doubts sudden turns, but this one was made here.
+                seen = self._read_camera()
+                walker.camera = _turn(camera + turned if seen is None else seen)
+                self._set_walking(True, sprint=False)
+            else:
+                self._set_walking(True, sprint=can_sprint and abs(turn) <= 45.0)
+                # One tap turns up to 45 degrees, so correcting less than half of that would swing to and fro.
+                if abs(turn) >= 22.5:
+                    adjust, turned = ("d", 25) if turn > 0 else ("a", -25)
+                    self.send_key_down(adjust)
+                    try:
+                        self.sleep(0.1)
+                        self.middle_click(down_time=0.1)
+                    finally:
+                        self.send_key_up(adjust)
+                    walker.camera = _turn(camera + turned)
+        else:
+            self._set_walking(True, sprint=can_sprint)
+        if step.seconds > 0:
+            self.sleep(step.seconds)
+
+    def _set_walking(self, moving: bool, sprint: bool) -> None:
+        want_sprint = moving and sprint
+        if not want_sprint and self._sprinting:
+            self.mouse_up(key="right")
+            self._sprinting = False
+        if not moving and self._walking_w:
+            self.send_key_up("w")
+            self._walking_w = False
+        if moving and not self._walking_w:
+            self.send_key_down("w")
+            self._walking_w = True
+        if want_sprint and not self._sprinting:
+            self.mouse_down(key="right")
+            self._sprinting = True
+
+    def _stop_walking(self) -> None:
+        self._set_walking(False, False)
+
+    def _clear_camp(self, deadline: float, in_combat: bool = False) -> str:
+        seen = in_combat
+        if not seen:
+            for look in range(LOOKS):
+                self._check_stop(deadline)
+                self.next_frame()
+                self._check_hud(self._read_coord_text())
+                if self.in_combat():
+                    seen = True
+                    break
+                if look < LOOKS - 1:
+                    self.send_key("a", down_time=0.05, after_sleep=0.1)
+                    self.center_camera()
+        if not seen:
+            return "empty"
+        self.combat_once(wait_combat_time=5, raise_if_not_found=False, target=False)
+        self._hud_at = time.monotonic()
+        # A second echo may lie behind the player, so look around again after each one.
+        for _ in range(4):
+            self._check_stop(deadline)
+            if not self.yolo_find_echo(use_color=False, turn=True)[0]:
+                break
+        return "cleared"
+
+    def _has_wanted_prompt(self, names: tuple[str, ...], allow_scroll: bool = True) -> bool:
+        if not names:
+            return False
+        for attempt in range(2 if allow_scroll else 1):
+            prompt = self.find_one("pick_up_f_hcenter_vcenter", box=self.f_search_box, threshold=0.8)
+            if not prompt:
+                return False
+            # Text starts ~6.2 F-widths right of the F icon; scan 5..19 F-widths across nearby rows.
+            text_box = prompt.copy(
+                x_offset=prompt.width * 5,
+                width_offset=prompt.width * 13,
+                y_offset=-prompt.height * 3,
+                height_offset=prompt.height * 6,
+                name="farm_f_text",
+            )
+            f_cy = prompt.center()[1]
+            other_cy = None
+            for box in self.ocr(box=text_box) or []:
+                text = _normalize(str(getattr(box, "name", "")))
+                if not any(name in text for name in names):
+                    continue
+                box_cy = box.center()[1]
+                if abs(box_cy - f_cy) <= prompt.height:
+                    return True
+                if other_cy is None:
+                    other_cy = box_cy
+            if other_cy is None or attempt > 0 or not allow_scroll:
+                return False
+            self.scroll_relative(0.5, 0.5, 1 if other_cy > f_cy else -1)
+            self.sleep(0.2)
+            self.next_frame()
+        return False
+
+    def _gained(self, names: tuple[str, ...]) -> bool:
+        """Whether the game's pick-up list at the left edge shows a wanted name."""
+        texts = [_normalize(str(box.name)) for box in self.ocr(*GAINED_AREA) or []]
+        return any(name in text for text in texts for name in names)
+
+    def _collect_camp(
+        self,
+        entry: WorldEntry,
+        names: tuple[str, ...],
+        walker: Walker,
+        camp: Place,
+        known: list[Place],
+        deadline: float,
+        found_prompt: bool,
+    ) -> str:
+        steps = taps = 0
+        pressed = mined = False
+        prompt_here = found_prompt
+        # The list still shows what the place before gave for a few seconds.
+        stale = entry.kind == "gather" and self._gained(names)
+        try:
+            while True:
+                self._check_stop(deadline)
+                if not prompt_here:
+                    self.next_frame()
+                    text = self._read_coord_text()
+                    self._check_hud(text)
+                    camera = self._read_camera()
+                    if coordinates.parse(text) is not None:
+                        walker.saw(text, camera, time.monotonic())
+                if self.in_combat():
+                    self._stop_walking()
+                    self.combat_once(wait_combat_time=1, raise_if_not_found=False, target=False)
+                    self._hud_at = time.monotonic()
+                    located = self._locate(known, deadline)
+                    if located is not None:
+                        walker.start(located[0], located[1], camp, time.monotonic(), arrived=PICK_RADIUS)
+                    prompt_here = False
+                    continue
+                if prompt_here or self._has_wanted_prompt(names):
+                    prompt_here = False
+                    if taps >= MAX_TAPS:
+                        return "unreached"
+                    taps += 1
+                    pressed = True
+                    self.send_key("f", after_sleep=0.5)
+                    continue
+                if pressed:
+                    self.sleep(0.3)
+                    self.next_frame()
+                    if not self._has_wanted_prompt(names, allow_scroll=False):
+                        return "collected"
+                    continue
+                if steps >= MAX_STEPS:
+                    return "collected" if mined else "empty"
+                if walker.camera is not None and walker.distance >= 2.0:
+                    heading = math.degrees(math.atan2(camp.x - walker.here.x, walker.here.y - camp.y))
+                else:
+                    heading = _turn((walker.camera or 0.0) + steps * 100.0)
+                duration = 0.25 if walker.distance <= PICK_RADIUS else 0.5
+                self._apply_step(Step("walk", heading, duration), walker)
+                self._stop_walking()
+                if entry.kind == "gather":
+                    for _ in range(ORE_CLICKS):
+                        self.click(key="left", after_sleep=0.25)
+                    # Ore has no F prompt: it breaks in stages, and each one goes straight into the bag.
+                    self.sleep(0.4)
+                    self.next_frame()
+                    gained = self._gained(names)
+                    stale = stale and gained
+                    if mined and not gained:
+                        return "collected"
+                    mined = gained and not stale
+                steps += 1
+        finally:
+            self._stop_walking()
+
+    def _release_inputs(self) -> None:
+        keys = {
+            "w", "a", "s", "d", "space",
+            self.key_config.get("Jump Key", "space"),
+            self.key_config.get("Dodge Key", "lshift"),
+            self.key_config.get("Resonance Key", "e"),
+            self.key_config.get("Liberation Key", "r"),
+            self.key_config.get("Echo Key", "q"),
+            self.key_config.get("Tool Key", "t"),
+            "1", "2", "3",
+        }
+        for key in sorted(keys):
+            try:
+                self.send_key_up(key)
+            except Exception as error:
+                self.log_error(f"Failed to release key {key}: {error}")
+        for button in ("left", "right", "middle"):
+            try:
+                self.mouse_up(key=button)
+            except Exception as error:
+                self.log_error(f"Failed to release mouse button {button}: {error}")
