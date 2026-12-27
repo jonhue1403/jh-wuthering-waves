@@ -17,7 +17,7 @@ from src.overworld.farming.catalog import WorldCatalog
 
 
 class FarmingTab(CustomTab):
-    """Page for choosing a mob, plant/ore, or chest to farm and launching FarmWorldTask."""
+    """Page for choosing a material, mob, plant/ore, or chest to farm and launching FarmWorldTask."""
 
     def __init__(self, catalog=None, pictures_folder="assets/farming/pictures"):
         super().__init__()
@@ -44,6 +44,7 @@ class FarmingTab(CustomTab):
         self.kind_group.setExclusive(True)
         self.kind_buttons = {}
         for kind, label in (
+            ("material", self.tr("Materials")),
             ("mob", self.tr("Mobs")),
             ("gather", self.tr("Plants & ores")),
             ("chest", self.tr("Chests")),
@@ -145,7 +146,11 @@ class FarmingTab(CustomTab):
                         label = f"{entry.title}  {entry.chinese}  ({count})"
                     else:
                         label = f"{entry.title}  ({count})"
+                    mobs = ", ".join(mob.title for mob in entry.mobs if map_id in mob.places)
+                    if mobs:
+                        label += f"  ·  {mobs}"
                     item = QListWidgetItem(self._load_icon(entry.picture), label)
+                    item.setToolTip(mobs)
                     item.setData(Qt.UserRole, entry)
                     self.list_widget.addItem(item)
                     if (entry.kind, entry.title) == previous_key:

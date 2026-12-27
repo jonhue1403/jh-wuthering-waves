@@ -26,9 +26,12 @@ MAP_SCALES_1080 = {906: 0.993}
 MAP_OPEN_GRACE_SECONDS = 3.0
 CLEAR_X = (0.28, 0.85)  # The task banners at the left take clicks.
 CLEAR_Y = (0.2, 0.85)
+BANNERS_Y = (0.36, 0.85)  # Between these heights the left side of the map is free too.
 MAP_CLOSE_PANEL = (0.365, 0.278)
 SPARE_PANS = 8
 ICON_CLEARANCE = 45.0
+MAX_DETOURS = 4  # Clicks on beacons in a row that bring the map no nearer.
+MAX_MAP_MISSES = 6
 TRAVEL_BUTTON_AREA = (0.66, 0.88, 1.0, 1.0)
 NOT_TRAVEL = re.compile("add|remove|添加|删除", re.IGNORECASE)
 MAX_BAD_BEACONS = 4
@@ -89,8 +92,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             "Places to Visit": 5,
         })
         self.config_description.update({
-            "Target": "Exact English or Chinese name of the mob, plant, ore or chest.",
-            "Kind": "Entry type: mob, gather or chest.",
+            "Target": "Exact English or Chinese name of the material, mob, plant, ore or chest.",
+            "Kind": "Entry type: material (every mob that drops it), mob, gather or chest.",
             "Map": "Map ID to farm; 0 detects the map from your coordinates.",
             "Places to Visit": "Number of cleared or collected places before stopping (1 to 100). Empty places do not count.",
         })
@@ -102,6 +105,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         self._won_at: Place | None = None
         self._open_map: tuple[map_view.MapView, list[tuple[float, float]]] | None = None
         self._avoid: list[Place] = []
+        self._map_misses = 0  # Clicks on bare ground in a row that did not move the map.
         self._walking_w = False
         self._sprinting = False
 
@@ -126,6 +130,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         done = empty = unreached = 0
         self._avoid = []
         self._open_map = None
+        self._map_misses = 0
         self._walking_w = False
         self._sprinting = False
         catalog = WorldCatalog.load()
@@ -134,6 +139,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self._report(f"Target not found: {target}", kind, done, empty, unreached)
             self.log_error(f"Target not found: {target}")
             return
+        if kind == "material":
+            kind = "mob"  # From here on it is a mob with more places.
         if map_id != 0 and map_id not in entry.places:
             self._report(f"{entry.title} has no places on map {map_id}", kind, done, empty, unreached)
             self.log_error(f"{entry.title} has no places on map {map_id}")
@@ -248,7 +255,7 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self._release_inputs()
             if not isinstance(exc, CharRevivedException):
                 self.revive_action()
-            self._report("Team defeated; stopped", kind, done, empty, unreached)
+            self._report("A character was defeated; stopped", kind, done, empty, unreached)
         except TaskDisabledException:
             self._report("Stopped", kind, done, empty, unreached)
         except _StopRun as exc:
@@ -359,11 +366,26 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         return map_view.looks_locked(self.frame, x, y)
 
     def _pan_map(self, x: float, y: float) -> None:
-        # The game takes a background drag for a click, but a click on an empty point centres the map there and
-        # mostly opens the marker panel. A second click only closes that panel; without one it would move the map.
+        # The game takes a background drag for a click, but a click on a beacon centres the map there and opens its
+        # panel. So does a click on an empty point, on days when the game reacts to one. A second click only closes
+        # that panel; without one it would move the map.
         self.click(int(round(x)), int(round(y)), after_sleep=0.8)
         if self.wait_feature("gray_teleport", raise_if_not_found=False, time_out=0.6):
             self.click_relative(*MAP_CLOSE_PANEL, after_sleep=0.8)
+
+    def _stepping_stone(
+        self, view: map_view.MapView, here: Place, goal: Place, beacons: list[Place], icons: list[tuple[float, float]]
+    ) -> tuple[Place, tuple[float, float]] | None:
+        """The visible beacon nearest to ``goal``, with the point to click."""
+        for beacon in sorted(beacons, key=goal.distance_to):
+            spot = map_view.on_screen(view, here, beacon)
+            near = [icon for icon in icons if math.dist(icon, spot) < ICON_CLEARANCE]
+            # Icons close together open a list instead.
+            if (len(near) == 1 and math.dist(near[0], spot) < ICON_CLEARANCE / 3
+                    and not (spot[0] < self.width * CLEAR_X[0] and not BANNERS_Y[0] < spot[1] / self.height < BANNERS_Y[1])
+                    and not self._is_locked(*spot)):
+                return beacon, near[0]
+        return None
 
     def _close_map(self) -> None:
         self.wait_in_team_and_world(time_out=MAP_OPEN_SECONDS, raise_if_not_found=False, esc=True)
@@ -419,19 +441,29 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         max_pans = SPARE_PANS + math.ceil(
             max(abs(bx - center[0]) / (center[0] - min_x), abs(by - center[1]) / (center[1] - min_y))
         )
-        reach = 1.0
-        for pans in range(max_pans + 1):
+        reach, pans, missed = 1.0, 0, False
+        stones, detours, nearest = list(beacons), 0, math.inf
+        while True:
             self._check_stop(deadline)
             bx, by = map_view.on_screen(view, here, beacon)
             if min_x <= bx <= max_x and min_y <= by <= max_y:
                 break
-            if pans >= max_pans:
+            if pans >= max_pans or missed and self._map_misses >= MAX_MAP_MISSES:
                 self._close_map()
                 return None
             px, py = max(min_x, min(max_x, bx)), max(min_y, min(max_y, by))
             px, py = center[0] + (px - center[0]) * reach, center[1] + (py - center[1]) * reach
+            # Beacons take more and shorter steps, so they are only for a map that ignores clicks on bare ground.
+            stone = (missed or self._map_misses > 1) and detours < MAX_DETOURS and self._stepping_stone(
+                view, here, beacon, stones, icons)
+            if stone:
+                stones.remove(stone[0])
+                left = stone[0].distance_to(beacon)
+                detours = 0 if left < nearest else detours + 1
+                nearest = min(nearest, left)
+                px, py = stone[1]
             # An icon under the pointer would open its own panel, so step towards the middle until it is clear.
-            for _ in range(6):
+            for _ in range(0 if stone else 6):
                 if all(math.dist((px, py), icon) >= ICON_CLEARANCE for icon in icons):
                     break
                 px, py = px + (center[0] - px) * 0.12, py + (center[1] - py) * 0.12
@@ -441,8 +473,12 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             moved = map_view.MapView(view.scale, (view.origin[0] + center[0] - px, view.origin[1] + center[1] - py))
             before, view = view, map_view.fit(icons, beacons, here, center, guess=moved) or moved
             # Something of the game's own lay under that point if the map stayed, so click nearer to the middle.
-            if math.dist(before.origin, view.origin) < 5.0:
+            missed = not stone and math.dist(before.origin, view.origin) < 5.0
+            if missed:
                 reach *= 0.7
+            if not stone:
+                pans += 1
+                self._map_misses = self._map_misses + 1 if missed else 0
         if self._is_locked(bx, by):
             # The next beacon is mostly near, and closing the map would cost the whole way over it again.
             self._open_map = view, icons

@@ -1,16 +1,16 @@
 # Farming page
 
-Choose **Mobs**, **Plants & ores** or **Chests**, pick a map, search by English or Chinese name, select a row and press **Start**.
+Choose **Materials**, **Mobs**, **Plants & ores** or **Chests**, pick a map, search by English or Chinese name, select a row and press **Start**.
 The app fast travels to the unlocked beacon nearest to one of its places, walks there, and fights and picks up the
 echo, or presses F to collect. It then goes on to the next place.
 
-- **Warborn Core** in the list stands for all 15 mobs that drop it, and the task goes to the nearest of them each time.
-- **Mech Core** (four mobs) and **Exoswarm Core** (nine) work in the same way. Most of these mobs are in Lahai-Roi, and the task
-  cannot change maps, so travel there first.
-  More materials can be added to `GROUPS` in `src/overworld/farming/catalog.py`.
+- **Materials** lists what mobs drop, such as Exoswarm Core. The row names the mobs that drop it on the chosen map, and the
+  task goes to the nearest of them each time. All four grades (LF, MF, HF and FF) drop from the same mobs.
+- The task cannot change maps, so travel to the chosen map first.
+- Which mob drops what is in `src/overworld/farming/materials.py`, from the game's data of version 4.0.
 - The game must be in English or Chinese, and in the open world. The position is read from the coordinates that the
   game prints bottom left, so they must be visible.
-- It stops after the chosen number of cleared or collected places, after an hour, when the team is defeated, or when the
+- It stops after the chosen number of cleared or collected places, after an hour, when a character is defeated, or when the
   coordinates are gone for 15 seconds. Empty and unreached places do not count.
 - It leaves a fight after 90 seconds, for example with a mob under water that nothing hits. That place counts as not
   reached. **Stop** releases every key.
@@ -36,6 +36,9 @@ Good to know:
   administrator too.
 - The game takes a background drag on its map for a click. The task therefore moves the map by clicking an empty point,
   which centres it there and opens the marker panel, and then closes the panel. It never presses **Add**.
+- On 27 December 2026 the map ignored clicks on bare ground, with ok-script 3.0.4 and 3.0.34 alike, so it did not move.
+  After two such clicks the task moves the map from beacon to beacon instead. That cannot cross a wide stretch without
+  unlocked beacons, such as the sea.
 - Ore has no F prompt. It counts when the game's pick-up list at the left edge shows its name.
 - The task presses Esc only while it sees neither the team list nor the coordinates. If it cannot get back to the open
   world within 10 seconds, it stops, says so and saves a screenshot.

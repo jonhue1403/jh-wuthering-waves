@@ -3,30 +3,15 @@
 from __future__ import annotations
 
 import math
+import re
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Iterable, NamedTuple
 
-KINDS = ("mob", "gather", "chest")
-# One choice for every mob that drops the same material.
-GROUPS = {
-    "Warborn Core": (
-        "Wreckborn Siren", "Wreckborn Siren: Fractured",
-        "Wreck Shark", "Wreck Shark: Blast", "Wreck Shark: Swift",
-        "Iron Roar", "Iron Roar: Fractured",
-        "Ibar V2: Laser", "Ibar V2: Blast",
-        "Boomie Zoomie", "Boomie Zoomie: Fractured",
-        "Scavenging Miner", "Scavenging Miner: Fractured",
-        "R8-DIO LDR600", "R8-DIO LDR600: Fractured",
-    ),
-    "Mech Core": (
-        "Twin Nova: Nebulous Cannon", "Twin Nova: Collapsar Blade", "Spacetrek Explorer", "Geospider S4",
-    ),
-    "Exoswarm Core": (  # Flora Drone drops it too, but the world list has no places for it.
-        "Flora Reindeer", "Mining Reindeer", "Ironhoof", "Sabercat Reaver", "Sabercat Prowler",
-        "Mining Drone", "Kronablight", "Glommoth", "Voidwing Moth",
-    ),
-}
+from src.overworld.farming.materials import MATERIALS
+
+KINDS = ("material", "mob", "gather", "chest")
+GRADE = re.compile(r"^(LF|MF|HF|FF)\s+", re.IGNORECASE)
 
 
 class Place(NamedTuple):
@@ -48,18 +33,20 @@ class WorldEntry:
     chinese: str
     picture: str
     places: dict[int, tuple[Place, ...]]
+    mobs: tuple[WorldEntry, ...] = ()  # The mobs that drop it, for a material.
 
     @property
     def title(self) -> str:
         return self.english or self.chinese
 
 
-def _group(name: str, mobs: list[WorldEntry]) -> WorldEntry:
+def _material(name: str, mobs: list[WorldEntry]) -> WorldEntry:
     places: dict[int, dict[Place, None]] = {}
     for mob in mobs:
         for map_id, points in mob.places.items():
             places.setdefault(map_id, {}).update(dict.fromkeys(points))
-    return WorldEntry("mob", name, "", mobs[0].picture, {map_id: tuple(points) for map_id, points in places.items()})
+    joined = {map_id: tuple(points) for map_id, points in places.items()}
+    return WorldEntry("material", name, "", mobs[0].picture, joined, tuple(mobs))
 
 
 @dataclass(frozen=True)
@@ -101,13 +88,13 @@ class WorldCatalog:
                 )
             else:
                 raise ValueError(f"Unknown line in the world list: {tag}")
-        entries += [_group(name, mobs) for name, names in GROUPS.items()
+        entries += [_material(name, mobs) for name, names in MATERIALS.items()
                     if (mobs := [entry for entry in entries if entry.kind == "mob" and entry.english in names])]
         return cls(maps, {map_id: tuple(points) for map_id, points in beacons.items()}, tuple(entries))
 
     def on(self, map_id: int, search: str = "", kind: str | None = None) -> list[WorldEntry]:
         """Entries on ``map_id`` matching ``kind`` and whose English or Chinese name contains ``search``."""
-        needle = search.strip()
+        needle = GRADE.sub("", search.strip())
         needle_lower = needle.lower()
         return sorted(
             (

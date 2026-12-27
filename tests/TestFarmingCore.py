@@ -3,7 +3,8 @@ from pathlib import Path
 
 import numpy as np
 
-from src.overworld.farming.catalog import GROUPS, KINDS, Place, WorldCatalog
+from src.overworld.farming.catalog import KINDS, Place, WorldCatalog
+from src.overworld.farming.materials import MATERIALS
 from src.overworld.farming.coordinates import first, near, parse, shown
 from src.overworld.farming.minimap_camera import read_camera
 from src.overworld.farming.planner import Leg, camps, next_leg
@@ -47,18 +48,18 @@ class TestFarmingCore(unittest.TestCase):
 
     def test_a_material_joins_the_places_of_every_mob_that_drops_it(self):
         catalog = WorldCatalog.load(ASSETS)
-        for group in ("Mech Core", "Exoswarm Core"):
-            self.assertIn(906, catalog.find(group, "mob").places)
-            for name in GROUPS[group]:
-                self.assertIsNotNone(catalog.find(name, "mob"), name)
-        core = catalog.find("Warborn Core", "mob")
-        for name in GROUPS["Warborn Core"]:
-            mob = catalog.find(name, "mob")
-            self.assertIsNotNone(mob, name)
-            for map_id, places in mob.places.items():
-                self.assertLessEqual(set(places), set(core.places[map_id]), name)
-        self.assertEqual(len(core.places[8]), len(set(core.places[8])))
-        self.assertIn(core, catalog.on(8, "warborn", "mob"))
+        for material, names in MATERIALS.items():
+            entry = catalog.find(material, "material")
+            self.assertEqual(len(names), len(entry.mobs), material)
+            for mob in entry.mobs:
+                self.assertIn(mob, catalog.entries)
+                for map_id, places in mob.places.items():
+                    self.assertLessEqual(set(places), set(entry.places[map_id]), mob.title)
+            for places in entry.places.values():
+                self.assertEqual(len(places), len(set(places)))
+            self.assertIsNone(catalog.find(material, "mob"))
+        for grade in ("", "FF ", "lf "):
+            self.assertEqual(["Exoswarm Core"], [e.title for e in catalog.on(906, grade + "exoswarm core", "material")])
         self.assertIsNone(WorldCatalog.parse(["map\t8\tMain"]).find("Warborn Core"))
 
     def test_mobs_are_grouped_into_camps_and_the_quickest_is_next(self):
@@ -96,7 +97,7 @@ class TestFarmingCore(unittest.TestCase):
         self.assertEqual(catalog.on(906, "zip")[0].places[906], (Place(-1034, -5420), Place(5, 6)))
         self.assertEqual(catalog.on(8, "名")[0].title, "无名")
         self.assertEqual(catalog.on(906, "wolf"), [])
-        self.assertEqual([entry.title for entry in catalog.on(906)], ["Box", "Zip Zap"])
+        self.assertEqual([entry.title for entry in catalog.on(906)], ["Box", "Whisperin Core", "Zip Zap"])
         self.assertEqual([entry.title for entry in catalog.on(906, kind="mob")], ["Zip Zap"])
         self.assertEqual(catalog.on(906, "zip")[0].picture, "a.webp")
         self.assertEqual(catalog.find("Zip Zap", "mob").picture, "a.webp")
