@@ -11,6 +11,7 @@ import hashlib
 import http.client
 import io
 import json
+import shutil
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -20,6 +21,7 @@ from PIL import Image
 
 HERE = Path(__file__).parent
 ASSETS = HERE.parent / "app/src/main/assets"
+DESKTOP_ASSETS = HERE.parents[1] / "assets/farming"
 STATES = "https://api.kurobbs.com/map/core/position/getMapStateSelection"
 POSITIONS = "https://web-static.kurobbs.com/mcmap/position/{}/position.json"
 PICTURES = "https://web-static.kurobbs.com/"
@@ -112,7 +114,14 @@ def main():
         (ASSETS / "pictures").mkdir(parents=True, exist_ok=True)
         saved = set(pool.map(save_picture, sorted(set(pictures.values()))))
     names = json.loads((HERE / "world_names.json").read_text("utf-8"))
-    (ASSETS / "world.txt").write_text(render(states, beacons, entries, pictures, names), encoding="utf-8", newline="\n")
+    text = render(states, beacons, entries, pictures, names)
+    (ASSETS / "world.txt").write_text(text, encoding="utf-8", newline="\n")
+    (DESKTOP_ASSETS / "pictures").mkdir(parents=True, exist_ok=True)
+    (DESKTOP_ASSETS / "world.txt").write_text(text, encoding="utf-8", newline="\n")
+    for name in saved:
+        target = DESKTOP_ASSETS / "pictures" / name
+        if not target.exists():
+            shutil.copy2(ASSETS / "pictures" / name, target)
     for wanted in KINDS:
         some = {key: places for key, places in entries.items() if key[0] == wanted}
         print(f"{wanted}: {len(some)} entries, {sum(len(p) for m in some.values() for p in m.values())} places, "
