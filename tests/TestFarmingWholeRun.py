@@ -29,6 +29,7 @@ class World:
         self.beacons, self.locked = catalog.beacons[map_id], set(locked)
         self.dead, self.clicked, self.unbeatable = set(dead), [], set()
         self.popup_at, self.popup, self.reach, self.maps = None, False, 12, 0
+        self.still = False  # The bare map takes no clicks.
         task._is_locked = lambda x, y: min(self.beacons, key=lambda b: math.dist(self.screen(b), (x, y))) in self.locked or min(
             math.dist(self.screen(b), (x, y)) for b in self.beacons) > 40  # The bare map looks locked too.
         self.left = set(entry.places[map_id])
@@ -122,8 +123,9 @@ class World:
             hit = min(self.beacons, key=lambda beacon: math.dist(self.screen(beacon), (x, y)))
             if math.dist(self.screen(hit), (x, y)) < 20:
                 self.clicked.append(hit)
+                self.origin = tuple(o + c - p for o, c, p in zip(self.origin, (960, 540), self.screen(hit)))
                 self.panel = None if hit in self.locked else hit
-            else:
+            elif not self.still:
                 self.pans += 1
                 # Outside the border the game centres the map without opening a panel.
                 self.panel = MARKER if self.pans % 3 else None
@@ -138,11 +140,11 @@ class World:
         return [Box(1344, 545, 100, 20, name=self.entry.title.replace(" ", ""))]
 
     def prompt(self, *_, **__):
-        near = self.left and self.entry.kind != "mob" and self.nearest().distance_to(self.at()) <= 3
+        near = self.left and self.entry.kind not in ("mob", "material") and self.nearest().distance_to(self.at()) <= 3
         return Box(1220, 545, 20, 20) if near and not self.map_open else None
 
     def in_combat(self, *_):
-        return self.entry.kind == "mob" and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= self.reach
+        return self.entry.kind in ("mob", "material") and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= self.reach
 
     def fight(self, **_):
         self.fights += 1
@@ -172,7 +174,7 @@ class TestFarmingWholeRun(unittest.TestCase):
 
     def test_every_mob_of_a_material(self):
         # Where a real run was started, under water in the area these mobs live in.
-        task, world = self.play("Warborn Core", "mob", (11544, -3511))
+        task, world = self.play("Warborn Core", "material", (11544, -3511))
         # One fight can clear the camp beside it too, which is then empty and does not count.
         self.assertEqual(4, task.info["Cleared"], task.info)
         self.assertGreaterEqual(task.info["Empty"], 1, task.info)
@@ -181,6 +183,23 @@ class TestFarmingWholeRun(unittest.TestCase):
         task, world = self.play("Vanguard Junrock", "mob", (6000, 6000))
         self.assertEqual(4, task.info["Cleared"], task.info)
         self.assertGreaterEqual(world.pans, 1)
+
+    def test_a_map_that_ignores_clicks_on_bare_ground(self):
+        # On 27 December 2026 only its icons took clicks, and every trip out of the first view failed.
+        catalog = WorldCatalog.load()
+        for name, start in (("Polygon Core", (-1169, 708)), ("Whisperin Core", (-1169, 708))):
+            with self.subTest(name):
+                task = FarmWorldTask(executor=Mock(), app=Mock())
+                world = World(task, catalog, catalog.find(name, "material"), start)
+                world.still = True
+                with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+                    task.run()
+                self.assertEqual(4, task.info["Cleared"], task.info)
+                self.assertGreaterEqual(len(world.travels), 1)
+                self.assertGreater(len(world.clicked), len(world.travels))
+                if name == "Whisperin Core":
+                    # This beacon was in view, but too high to click, and no other one was nearer to it.
+                    self.assertEqual(Place(-452, -270), world.travels[0])
 
     def test_locked_beacon(self):
         _, world = self.play("Vanguard Junrock", "mob", (-1175, 2126))
@@ -197,23 +216,23 @@ class TestFarmingWholeRun(unittest.TestCase):
         # Lahai-Roi is drawn smaller: beacons were looked for in the wrong place, and it took 90 map moves to no trip.
         for start in ((-931, -5345), (-1164, -5136), (-1378, -5460)):
             with self.subTest(start=start):
-                task, world = self.play("Mech Core", "mob", start, map_id=906)
+                task, world = self.play("Mech Core", "material", start, map_id=906)
                 self.assertEqual(4, task.info["Cleared"], task.info)
                 self.assertGreaterEqual(len(world.travels), 1)
                 self.assertLess(world.pans, 10)
 
     def test_locked_beacons_do_not_close_the_map(self):
         # After a defeat the team stood 15 km away, and each of seven locked beacons cost its own way over the map.
-        _, first = self.play("Warborn Core", "mob", (-1221, 702))
+        _, first = self.play("Warborn Core", "material", (-1221, 702))
         near = sorted(WorldCatalog.load().beacons[8], key=first.travels[0].distance_to)[:12]
-        task, world = self.play("Warborn Core", "mob", (-1221, 702), locked=near)
+        task, world = self.play("Warborn Core", "material", (-1221, 702), locked=near)
         self.assertEqual(4, task.info["Cleared"], task.info)
         self.assertLessEqual(world.maps, 2)  # One of them for a later trip; it was six.
 
     def test_closes_a_tutorial_that_covers_the_world(self):
         catalog = WorldCatalog.load()
         task = FarmWorldTask(executor=Mock(), app=Mock())
-        world = World(task, catalog, catalog.find("Warborn Core", "mob"), (11544, -3511))
+        world = World(task, catalog, catalog.find("Warborn Core", "material"), (11544, -3511))
         world.popup_at = world.now + 8
         with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
             task.run()
@@ -234,7 +253,7 @@ class TestFarmingWholeRun(unittest.TestCase):
     def test_leaves_a_fight_that_never_ends(self):
         # A mob deep under water stays locked on, but nothing hits it.
         catalog = WorldCatalog.load()
-        entry = catalog.find("Warborn Core", "mob")
+        entry = catalog.find("Warborn Core", "material")
         for start in (entry.places[8][0], Place(entry.places[8][0].x + 60, entry.places[8][0].y)):
             with self.subTest(start):
                 task = FarmWorldTask(executor=Mock(), app=Mock())
@@ -249,7 +268,7 @@ class TestFarmingWholeRun(unittest.TestCase):
     def test_fights_on_the_way_do_not_restart_the_time_for_a_place(self):
         # On a cliff the player kept climbing, falling and fighting whatever stood below.
         task = FarmWorldTask(executor=Mock(), app=Mock())
-        world = World(task, WorldCatalog.load(), WorldCatalog.load().find("Warborn Core", "mob"), (11083, -4112))
+        world = World(task, WorldCatalog.load(), WorldCatalog.load().find("Warborn Core", "material"), (11083, -4112))
         task.config["Places to Visit"] = 1
 
         def stay(seconds):

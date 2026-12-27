@@ -67,7 +67,7 @@ class TestFarmingTab(unittest.TestCase):
 
     def test_each_kind_shows_only_its_own_ordered_by_places(self):
         map_id = self.tab.current_map_id()
-        for kind in ("mob", "gather", "chest"):
+        for kind in ("material", "mob", "gather", "chest"):
             with self.subTest(kind=kind):
                 self.tab.kind_buttons[kind].click()
                 count = self.tab.list_widget.count()
@@ -113,6 +113,19 @@ class TestFarmingTab(unittest.TestCase):
         self.assertEqual(self.tab.list_widget.count(), 0)
         self.assertFalse(self.tab.start_button.isEnabled())
 
+    def test_a_material_shows_its_mobs_on_the_chosen_map_and_starts(self):
+        self.tab.set_kind("material")
+        self.tab.map_combo.setCurrentIndex(self.tab.map_combo.findData(906))
+        self.tab.search_edit.setText("FF Exoswarm Core")
+        self.assertEqual(1, self.tab.list_widget.count())
+        item = self.tab.list_widget.item(0)
+        self.assertIn("Flora Reindeer", item.text())
+        self.assertNotIn("Kronablight", item.text())  # Not in Lahai-Roi.
+        self.tab.list_widget.setCurrentRow(0)
+        self.tab.start_clicked()
+        self.assertEqual(("Exoswarm Core", "material", 906),
+                         tuple(self.task.config[key] for key in ("Target", "Kind", "Map")))
+
     def test_start_writes_config_and_starts(self):
         self.tab.set_kind("chest")
         self.tab.search_edit.setText("Standard Supply Chest")
@@ -132,7 +145,7 @@ class TestFarmingTab(unittest.TestCase):
         og.app.start_controller.start.assert_called_once_with(self.task)
 
     def test_every_row_has_icon_without_raising_and_caches_pictures(self):
-        for kind in ("mob", "gather", "chest"):
+        for kind in ("material", "mob", "gather", "chest"):
             self.tab.set_kind(kind)
             for i in range(self.tab.list_widget.count()):
                 item = self.tab.list_widget.item(i)
