@@ -169,9 +169,9 @@ cloud_config_option = ConfigOption('Cloud Game', {
         'options': ['1920x1080', '1600x900', '1280x720'],
     },
 }, config_description={
-    'Enable Cloud Game': 'Turn off to remove the browser from the device list. Restart OK-WW to apply.',
+    'Enable Cloud Game': 'Turn off to remove the browser from the device list. Restart JH WuWa to apply.',
     'Compat Mode': 'Limit cloud ESC presses to 5 per 10 seconds and 3 per 15 seconds while returning to the main screen.',
-    'Screen Resolution': 'Browser viewport size. Restart OK-WW to apply.',
+    'Screen Resolution': 'Browser viewport size. Restart JH WuWa to apply.',
     'Hide System Cursor': 'Hide the pointer over the cloud game until you switch devices or disable this option.',
     'Middle Click Without Moving': 'Keep the pointer in place when centering the camera in cloud games.',
 })
@@ -275,33 +275,33 @@ config = {
     },
     'links': {
         'default': {
-            'github': 'https://github.com/ok-oldking/ok-wuthering-waves',
-            'discord': 'https://discord.gg/vVyCatEBgA',
-            'faq': 'https://ok-script.com/ok-ww/'
+            'github': 'https://github.com/jonhue1403/jh-wuthering-waves',
         },
         'zh_CN': {
-            'github': 'https://github.com/ok-oldking/ok-wuthering-waves',
-            'discord': 'https://discord.gg/vVyCatEBgA',
-            'faq': 'https://ok-script.com/ok-ww',
+            'github': 'https://github.com/jonhue1403/jh-wuthering-waves',
         },
     },
     'about': """
-    <p style="color:red;">
-    <strong>本软件是免费开源的。</strong> 如果你被收费，请立即退款。
+    <p>
+    <strong>JH WuWa</strong> is your personal fork of <em>ok-wuthering-waves</em> with overworld farming,
+    desktop &amp; Android companion work, and custom JH branding.
     </p>
-    <p style="color:red;">
-        <strong>本软件仅供个人使用，用于学习Python编程、计算机视觉、UI自动化等。</strong> 请勿将其用于任何营利性或商业用途。
+    <p style="color:#d97706;">
+    <strong>Personal use only.</strong> Game automation carries account risk—use at your own discretion.
     </p>
-    <p style="color:red;">
-        <strong>使用本软件可能会导致账号被封。</strong> 请在了解风险后再使用。
+    <p>
+    Upstream engine: <a href="https://github.com/ok-oldking/ok-script">ok-script</a>.
     </p>
 """,
     'screenshots_folder': "screenshots",
-    'gui_title': 'OK-WW',  # Optional
+    'gui_title': 'JH WuWa',
+    'gui_badge': 'PERSONAL BUILD',
+    'gui_accent_color': '#14B8A6',
+    'windows_app_id': 'com.jh.wuwa.desktop',
     'game_name': 'Wuthering Waves',
     # 'coco_feature_folder': get_path(__file__, 'assets/coco_feature'),  # required if using feature detection
-    'log_file': 'logs/ok-ww.log',  # Optional, auto rotating every day
-    'error_log_file': 'logs/ok-ww_error.log',
+    'log_file': 'logs/jh-wuwa.log',  # Optional, auto rotating every day
+    'error_log_file': 'logs/jh-wuwa_error.log',
     'launcher_log_file': 'logs/launcher.log',
     'launcher_error_log_file': 'logs/launcher_error.log',
     'version': version,
@@ -333,10 +333,5 @@ config = {
         ["src.task.MouseResetTask", "MouseResetTask"],
     ], 'custom_tabs': [["src.gui.FarmingTab", "FarmingTab"]],
     'scene': ["src.scene.WWScene", "WWScene"],
-    'update_pyappify': {
-        'to_version': '1.2.3',
-        'zip_url': 'https://github.com/ok-oldking/ok-wuthering-waves/releases/download/v3.5.30/ok-ww-win32.zip',
-        'sha256': '447207edbfb6944beb994347048e155df99775eb18c87dcae54dda125071c94a',
-    }
 
 }
