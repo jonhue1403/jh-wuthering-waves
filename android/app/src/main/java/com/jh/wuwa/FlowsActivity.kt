@@ -100,10 +100,10 @@ class FlowsActivity : ShellActivity() {
 
     /** Copies keep their icon, because their name still starts with the starter's name. */
     private fun icon(name: String): Int = when (FlowPresets.all.firstOrNull { name.startsWith(it.title) }?.key) {
-        "domain" -> R.drawable.task_forgery
+        "domain", "daily-forgery", "forgery-fights" -> R.drawable.task_forgery
         "tacet" -> R.drawable.task_tacet
         "boss-echo" -> R.drawable.task_boss
-        "nightmare-nest" -> R.drawable.task_nightmare
+        "nightmare-nest", "discord-nest" -> R.drawable.task_nightmare
         "guidebook-travel", "fast-travel" -> R.drawable.task_fast_travel
         "daily", "daily-routine" -> R.drawable.task_daily
         "battle-pass", "mail-claim" -> R.drawable.task_category_daily
@@ -113,7 +113,7 @@ class FlowsActivity : ShellActivity() {
         "enhance-echo" -> R.drawable.task_echo_upgrade
         "switch-account" -> R.drawable.task_multi_account
         "map-position" -> R.drawable.task_map
-        "login", "close-menus" -> R.drawable.task_settings
+        "login", "close-menus", "leave-challenge" -> R.drawable.task_settings
         else -> R.drawable.task_category_onetime
     }
 

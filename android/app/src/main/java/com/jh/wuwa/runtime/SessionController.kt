@@ -398,6 +398,7 @@ object SessionController {
         senses = Senses(
             result.text ?: senses.text, result.echoes ?: senses.echoes, result.map ?: senses.map,
             result.position ?: senses.position, result.enemies ?: senses.enemies,
+            result.marker ?: senses.marker,
         )
     }
 

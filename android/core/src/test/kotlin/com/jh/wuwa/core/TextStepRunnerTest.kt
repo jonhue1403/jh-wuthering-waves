@@ -128,14 +128,14 @@ class TextStepRunnerTest {
     }
 
     @Test
-    fun readsStaleByMoreThanFiveSecondsAreIgnoredAndExactlyFiveSecondsCount() {
+    fun readsStaleByMoreThanTenSecondsAreIgnoredAndExactlyTenSecondsCount() {
         val r = runner(step(StepKind.TAP_TEXT, timeoutMs = 30_000), tail)
-        assertEquals(RoutineDecision.Wait, r.tick(5_100, read(5_100, claim(), captured = 99)))
-        assertEquals(RoutineDecision.Wait, r.tick(5_200, read(5_200, claim(), captured = 199)))
+        assertEquals(RoutineDecision.Wait, r.tick(10_100, read(10_100, claim(), captured = 99)))
+        assertEquals(RoutineDecision.Wait, r.tick(10_200, read(10_200, claim(), captured = 199)))
         assertEquals(0, r.completedTaps)
-        // Exactly 5 s old is still fresh enough.
-        assertEquals(RoutineDecision.Wait, r.tick(5_300, read(5_300, claim(), captured = 300)))
-        assertTrue(r.tick(5_400, read(5_400, claim(), captured = 400)) is RoutineDecision.Tap)
+        // Exactly 10 s old is still fresh enough.
+        assertEquals(RoutineDecision.Wait, r.tick(10_300, read(10_300, claim(), captured = 300)))
+        assertTrue(r.tick(10_400, read(10_400, claim(), captured = 400)) is RoutineDecision.Tap)
     }
 
     @Test
@@ -343,6 +343,19 @@ class TextStepRunnerTest {
         }
         assertTrue(decisions.count { it is RoutineDecision.Perform } >= 5)
         assertFalse(r.finished)
+    }
+
+    /** A list that scrolled while a slow phone was still reading it lost the row it had just found. */
+    @Test
+    fun scrollingAndWalkingLookBeforeEveryMove() {
+        val r = runner(step(StepKind.REPEAT_UNTIL_TEXT, rotation = "scroll down 30", timeoutMs = 60_000), tail)
+        assertEquals("nothing read yet", RoutineDecision.Wait, r.tick(3_000, null))
+        assertTrue(r.tick(3_100, read(3_100, emptyList())) is RoutineDecision.Perform)
+        r.acknowledgeTap(true, 3_400)
+        assertEquals("read before the scroll ended", RoutineDecision.Wait, r.tick(6_000, read(6_000, claim(), captured = 3_300)))
+        assertEquals(RoutineDecision.Wait, r.tick(9_000, read(9_000, claim(), captured = 3_500)))
+        r.tick(9_100, read(9_100, claim()))
+        assertEquals(1, r.stepIndex)
     }
 
     @Test

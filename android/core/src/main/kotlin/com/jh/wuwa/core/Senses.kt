@@ -28,10 +28,11 @@ data class SenseRequest(
     /** The player's coordinates, read from [ColorFrame.corner]. */
     val position: Boolean = false,
     val enemies: Boolean = false,
+    val marker: Boolean = false,
 ) {
     val isEmpty: Boolean get() = !needsScreen && !position
     /** Whether anything besides the corner has to be looked at. */
-    val needsScreen: Boolean get() = text || echoes || map != null || enemies
+    val needsScreen: Boolean get() = text || echoes || map != null || enemies || marker
 
     companion object { val NONE = SenseRequest() }
 }
@@ -49,6 +50,7 @@ data class Senses(
     val map: MapReading? = null,
     val position: PositionReading? = null,
     val enemies: ScreenEnemies? = null,
+    val marker: ScreenMarker? = null,
 ) {
     companion object { val NONE = Senses() }
 }

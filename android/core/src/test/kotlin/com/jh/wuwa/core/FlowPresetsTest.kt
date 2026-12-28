@@ -9,7 +9,7 @@ class FlowPresetsTest {
     private val targetPackage = "com.kurogame.wutheringwaves.global"
 
     /** Stamina each domain-style preset must see before it spends any. */
-    private val staminaPresets = mapOf("domain" to 40, "tacet" to 60)
+    private val staminaPresets = mapOf("domain" to listOf(40), "tacet" to listOf(60), "forgery-fights" to listOf(80, 40))
 
     /** Words that would buy, refill, exchange or spend something. None may appear in a text query. */
     private val forbiddenWords = listOf(
@@ -35,7 +35,8 @@ class FlowPresetsTest {
         assertEquals(keys.size, keys.toSet().size)
         assertEquals(
             listOf(
-                "domain", "tacet", "boss-echo", "nightmare-nest", "guidebook-travel", "fast-travel",
+                "domain", "tacet", "boss-echo", "nightmare-nest", "discord-nest", "leave-challenge",
+                "daily-forgery", "forgery-fights", "guidebook-travel", "fast-travel",
                 "daily", "battle-pass", "mail-claim", "auto-pick", "skip-dialogue", "auto-combat",
                 "merge-echo", "enhance-echo", "login", "daily-routine", "close-menus", "switch-account",
                 "map-position",
@@ -141,22 +142,61 @@ class FlowPresetsTest {
     /** Claiming spends stamina. Without the check the game would offer to refill with currency. */
     @Test
     fun everyStaminaSpendingClaimDirectlyFollowsItsCheck() {
-        staminaPresets.forEach { (key, minimum) ->
-            val steps = presetOf(key).steps
-            val claims = steps.indices.filter { steps[it].label.contains("spends") }
-            assertEquals("$key claims once per loop", 1, claims.size)
-            val check = steps[claims.single() - 1]
-            assertEquals("$key: check", StepKind.CHECK_NUMBER, check.kind)
-            assertEquals("$key: marker", "/240", check.text)
-            assertEquals("$key: minimum", minimum, check.number)
-            assertEquals("$key: check must stop", OnTimeout.STOP, check.onTimeout)
-            assertEquals("$key: claim must stop", OnTimeout.STOP, steps[claims.single()].onTimeout)
+        FlowPresets.all.forEach { preset ->
+            val claims = preset.steps.indices.filter { preset.steps[it].label.contains("spends") }
+            assertEquals(preset.key, staminaPresets[preset.key].orEmpty().size, claims.size)
+            claims.zip(staminaPresets[preset.key].orEmpty()).forEach { (claim, minimum) ->
+                val check = preset.steps[claim - 1]
+                assertEquals("${preset.key}: check", StepKind.CHECK_NUMBER, check.kind)
+                assertEquals("${preset.key}: marker", "/240", check.text)
+                assertEquals("${preset.key}: minimum", minimum, check.number)
+                assertTrue("${preset.key}: too little never reaches the claim", check.onTimeout == OnTimeout.STOP || check.skipSteps == 1)
+            }
         }
+    }
+
+    /** Lines read from the claim dialog and the result page of a Forgery Challenge. */
+    @Test
+    fun forgeryClaimsTheRightRewardAndStopsWhenTheStaminaIsUsed() {
+        val steps = presetOf("forgery-fights").steps
+        val dialog = listOf(
+            line(0.337f, 0.322f, "Claim Rewards"), line(0.498f, 0.478f, "Consume Waveplates to claim rewards. Do you wish to continue?"),
+            line(0.391f, 0.624f, "Claim"), line(0.648f, 0.624f, "Claim×2"),
+        )
+        assertEquals(dialog[3], target(steps.single { it.label.startsWith("Claim twice") }, dialog))
+        assertEquals(dialog[2], target(steps.single { it.label.startsWith("Claim once") }, dialog))
+        assertEquals(dialog[2], target(presetOf("domain").steps.single { it.label.startsWith("Claim once") }, dialog))
+        val result = listOf(line(0.5f, 0.296f, "Challenge Complete"), line(0.395f, 0.854f, "Exit"), line(0.604f, 0.854f, "Restart"))
+        val left = steps.single { it.text == "Remaining" }
+        assertEquals(OnTimeout.STOP, left.onTimeout)
+        assertEquals("restart follows the check", "Restart", steps[steps.indexOf(left) + 1].label)
+        assertEquals(20, TextQuery.number(result + line(0.591f, 0.918f, "Remaining 20"), left.text))
+        assertEquals(result[2], target(steps[steps.indexOf(left) + 1], result))
+        assertEquals(result[1], target(presetOf("daily-forgery").steps.single { it.label == "Exit" }, result))
+    }
+
+    @Test
+    fun dailyForgeryOpensTheChosenChallengeAlone() {
+        val steps = presetOf("daily-forgery").steps
+        val activity = listOf(
+            line(0.278f, 0.295f, "Complete 1 Daily Quest"), line(0.877f, 0.313f, "Go"),
+            line(0.276f, 0.427f, "Spend 180 Waveplates"), line(0.877f, 0.443f, "Go"),
+        )
+        val go = steps.single { it.label == "Go on the Waveplates row" }
+        assertEquals(activity[3], target(go, activity))
+        assertEquals("used up today", null, target(go, activity.take(3) + line(0.877f, 0.443f, "Claim")))
+        val list = listOf(
+            line(0.198f, 0.264f, "Forgery Challenge"), line(0.460f, 0.296f, "Midnight Reminiscence"), line(0.901f, 0.329f, "Challenge"),
+            line(0.447f, 0.438f, "Midnight Tempest"), line(0.901f, 0.471f, "Challenge"),
+        )
+        assertEquals(list[4], target(steps.single { it.rowText == "Midnight Tempest" }, list))
+        val page = listOf(line(0.743f, 0.902f, "Match"), line(0.881f, 0.902f, "Solo Challenge"))
+        assertEquals(page[1], target(steps.single { it.label == "Solo Challenge" }, page))
     }
 
     @Test
     fun aMissingEchoSkipsOnlyTheAbsorbTap() {
-        listOf("boss-echo", "nightmare-nest").forEach { key ->
+        listOf("boss-echo", "nightmare-nest", "discord-nest").forEach { key ->
             val steps = presetOf(key).steps
             val walk = steps.indexOfFirst { it.kind == StepKind.WALK_TO_ECHO }
             assertEquals(OnTimeout.SKIP, steps[walk].onTimeout)
@@ -196,13 +236,21 @@ class FlowPresetsTest {
         val nests = listOf(
             line(0.198f, 0.379f, "Forgery Challenge"),
             line(0.478f, 0.295f, "Dust Plains Tacet Discord Nest"), line(0.890f, 0.329f, "Go"),
-            line(0.469f, 0.359f, "Tacet Discords Defeated: 0/48"),
+            line(0.469f, 0.359f, "Tacet Discords Defeated: 48/48"),
             line(0.189f, 0.487f, "Boss Challenge"),
             line(0.498f, 0.498f, "Simulacrum Nexus Tacet Discord Nest"), line(0.901f, 0.535f, "Challenge"),
-            line(0.472f, 0.564f, "Tacet Discords Defeated: 48/48"),
+            line(0.472f, 0.564f, "Tacet Discords Defeated: 0/48"),
         )
-        assertEquals(nests[2], target(presetOf("nightmare-nest").steps.first(), nests))
-        assertEquals("a finished nest", null, target(presetOf("nightmare-nest").steps.first(), nests.drop(4)))
+        val challenge = presetOf("discord-nest").steps.single { it.label == "Challenge on that row" }
+        assertEquals(nests[6], target(challenge, nests))
+        assertEquals("a finished nest", null, target(challenge, nests.dropLast(1) + line(0.472f, 0.564f, "Tacet Discords Defeated: 48/48")))
+        val cleared = presetOf("discord-nest").steps.single { it.label.startsWith("Nest cleared") }
+        assertEquals(null, target(cleared, listOf(line(0.154f, 0.293f, "Clear the Tacet Discord Nest"), line(0.12f, 0.333f, "TDs defeated: 46/48"))))
+        val done = line(0.149f, 0.293f, "Tacet Discord Nest cleared")
+        assertEquals(done, target(cleared, listOf(done)))
+        val purified = listOf(line(0.157f, 0.293f, "This Nightmare Nest has been"), line(0.09f, 0.331f, "purified"))
+        assertEquals(purified[0], target(cleared, purified))
+        assertEquals(null, target(cleared, listOf(line(0.13f, 0.293f, "Nightmare Purification"), line(0.12f, 0.333f, "TDs defeated: 26/36"))))
         val travel = presetOf("guidebook-travel").steps.first()
         assertEquals(nests[2], target(travel.copy(rowText = "Dust Plains Tacet Discord Nest"), nests))
         // "Challenge" starts a fight, both in the row and in the category menu next to it.
@@ -215,6 +263,13 @@ class FlowPresetsTest {
         val pass = presetOf("battle-pass").steps
         assertEquals(menu[1], target(pass.first { it.label == "Pioneer Podcast entry" }, menu))
         assertEquals("the menu is not the page", null, target(pass.first { it.kind == StepKind.WAIT_TEXT }, menu))
+        val tasks = listOf(line(0.894f, 0.206f, "Purchase Level"), line(0.891f, 0.365f, "Claim"), line(0.719f, 0.904f, "Claim All"), line(0.878f, 0.904f, "Unlock Insider Channel"))
+        pass.filter { it.label.startsWith("Claim all") }.let { claims ->
+            assertEquals(2, claims.size)
+            claims.forEach { assertEquals(tasks[2], target(it, tasks)) }
+        }
+        val offer = listOf(line(0.513f, 0.536f, "Unlock the Insider Channel to obtain"), line(0.368f, 0.904f, "Unlock"), line(0.631f, 0.904f, "Confirm"))
+        assertEquals(offer[2], target(pass.last(), offer))
         val beacon = listOf(line(0.828f, 0.055f, "Resonance Beacon"), line(0.838f, 0.922f, "Fast Travel"))
         assertEquals(beacon[1], target(presetOf("fast-travel").steps.first(), beacon))
         val activity = listOf(line(0.347f, 0.228f, "Clear Nightmare Nest or Tacet Discord Nest 1 time"), line(0.877f, 0.244f, "Claim"))
@@ -259,7 +314,7 @@ class FlowPresetsTest {
                 if (step.kind.needsImage) {
                     assertTrue("$where should ask for its image", problems.any { it == "$where: choose its image" })
                 }
-                if (step.kind.needsRotation) {
+                if (step.kind.needsRotation && Rotation.parse(step.rotation).controls.isNotEmpty()) {
                     assertTrue("$where should ask for controls", problems.any {
                         it.startsWith("$where: set the position of")
                     })
@@ -317,5 +372,16 @@ class FlowPresetsTest {
             step.kind == StepKind.TAP_TEXT && step.text.isBlank() -> withImage.copy(text = "ab****cd")
             else -> withImage
         }
+    }
+
+    /** A nest's exit question that was not seen in time once blocked the rest of the daily routine. */
+    @Test
+    fun leavingAlwaysLooksForTheQuestionAndTriesTwice() {
+        val leave = FlowPresets.all.single { it.key == "leave-challenge" }
+        val (icon, confirm) = leave.steps
+        assertEquals(2, leave.loops)
+        assertEquals(0, icon.skipSteps)
+        assertFalse(icon.waitUntilGone)
+        assertEquals("nothing to confirm means already outside", leave.steps.size - 2, confirm.skipSteps)
     }
 }

@@ -110,6 +110,19 @@ class HuntPartsTest {
     }
 
     @Test
+    fun aMaterialStandsForEveryMobThatDropsIt() {
+        val catalog = WorldCatalog.parse(
+            sequenceOf("map\t906\tLahai-Roi", "mob\tZip Zap\t噼\ta.webp", "at\t906\t1\t2\t3\t4", "mob\tZig Zag\t啪\tb.webp", "at\t906\t3\t4", "at\t8\t5\t6"),
+            sequenceOf("Mech Core\tZig Zag\tZip Zap\tUnknown Mob", "Lost Core\tUnknown Mob"),
+        )
+        val core = catalog.on(906, "FF mech core").single()
+        assertEquals(WorldKind.MATERIAL, core.kind)
+        assertEquals(mapOf(906 to listOf(Place(1, 2), Place(3, 4)), 8 to listOf(Place(5, 6))), core.places)
+        assertEquals(listOf("Mech Core", "Zip Zap"), catalog.on(906, "zip").map { it.title })
+        assertEquals("Mech Core", catalog.on(906, kind = WorldKind.MATERIAL).single().title)
+    }
+
+    @Test
     fun theMapIsGuessedFromTheNearestBeacon() {
         val catalog = WorldCatalog(
             mapOf(8 to "Main", 906 to "Lahai-Roi"), mapOf(8 to listOf(Place(90, -5000), Place(12454, -5677)), 906 to listOf(Place(100, -5132))), emptyList(),

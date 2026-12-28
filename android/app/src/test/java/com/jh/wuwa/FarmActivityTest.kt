@@ -23,9 +23,14 @@ import org.robolectric.annotation.LooperMode
 class FarmActivityTest : IsolatedAndroidTest() {
     @Test
     fun everyEntryHasItsPicture() {
-        val catalog = application.assets.open("world.txt").bufferedReader().useLines(WorldCatalog::parse)
+        val catalog = application.assets.open("world.txt").bufferedReader().useLines { world ->
+            application.assets.open("materials.txt").bufferedReader().useLines { WorldCatalog.parse(world, it) }
+        }
         val files = application.assets.list("pictures")!!.toSet()
         assertTrue(WorldKind.entries.all { kind -> catalog.entries.any { it.kind == kind } })
+        // The same numbers as the desktop version has.
+        val cores = listOf("Warborn Core" to 8, "Mech Core" to 906, "Exoswarm Core" to 906)
+        assertEquals(listOf(700, 235, 354), cores.map { (name, map) -> catalog.on(map, name, WorldKind.MATERIAL).single().places.getValue(map).size })
         assertEquals(emptyList<String>(), catalog.entries.filter { it.picture !in files }.map { it.title })
     }
 

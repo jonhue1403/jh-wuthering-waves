@@ -2,11 +2,12 @@
 
 Automations run on the phone alone. A flow is a list of steps that repeats for a set
 number of loops. The app reads the screen with the same text recognition models as the
-desktop version, without any internet permission. **Farming** finds mobs, plants, ores and chests in
+desktop version, without any internet permission. **Farming** finds materials, mobs, plants, ores and chests in
 the open world and farms them.
 
 **Only these have been run in the real mobile game**, on one phone with game version 4.0 in
-English: Farming (see its results below), Fast travel, Daily rewards, Map position check, and the fight of Boss echo farm in a Tactical Hologram (won in
+English: Farming (see its results below), Fast travel, Mail, Daily rewards, Battle pass, Daily Forgery Challenge, both
+nest flows, Leave a challenge, Map position check, and the fight of Boss echo farm in a Tactical Hologram (won in
 19 seconds; that arena has no echo and no Restart button, so those steps are untested). Reading a whole screen takes that phone 1.3
 to 3.5 seconds and a part of it about half a second, so choose **Where to look** for steps on busy pages. Start with one loop and watch what happens. Kuro Games can ban
 accounts that use automation.
@@ -35,11 +36,12 @@ step need it.
 The app also remembers how each button looks while ready. Set the controls again if you
 move them in the game's settings, change your team's icons, or change phone.
 
-## Farming: mobs, plants, ores and chests
+## Farming: materials, mobs, plants, ores and chests
 
 1. In the open world, return to the app and open **Farming**. It reads your coordinates from the corner of
    the game, picks the map you are on, and sorts the list by distance.
-2. Choose **Mobs**, **Plants & ores** or **Chests**, then tap a picture. Search works in English and Chinese.
+2. Choose **Materials**, **Mobs**, **Plants & ores** or **Chests**, then tap a picture. Search works in English and Chinese.
+   A material, such as *Mech Core*, stands for every mob that drops it, the same ones as in the desktop version.
 3. Set how many places to visit and how to fight, tap **Start hunting** or **Start collecting**, and confirm.
 
 The app opens the full map, fast travels to the unlocked beacon closest to a place, walks there, and fights
@@ -66,6 +68,7 @@ Limits:
 - A hot phone reads the screen slowly, which makes everything slower. Recording the screen at the same time makes it worse.
 - Over pale grass or sand the game's small coordinates can be unreadable. After 15 seconds the hunt stops, because it cannot
   tell that from a menu. Walk a few steps and start again.
+- It stops where the last place was. A mob that stands near can attack your character there, so do not leave the game alone.
 - If the hunt stops while the full map is open, close the map before you start again.
 - Opened chests do not come back, and the app cannot know which ones you opened, so expect *not there*.
   Chests that players marked as needing a challenge, a quest or a mech are left out.
@@ -89,6 +92,9 @@ Results on one phone (December 2026, game version 4.0, English):
 | Luminous Calendula, 3 places | 2 places counted (3 plants picked), then stopped by a bug that is now fixed |
 | Stone Rose, 3 places with fast travel | 3 collected |
 | Amber Halite (an ore) | broken and picked up, then the run was stopped during an attack |
+| Exoswarm Core (material), 3 places | 2 cleared, 1 empty, a drop seen |
+| Mech Core (material) | 2 fights won, 1 not reached, then stopped by hand; 4 cores seen |
+| Warborn Core (material), three runs | 4 cleared, 5 empty; the third run ended early because the position could not be read |
 | Basic Supply Chest, two trips | none opened: places in town buildings, or the chest was gone |
 
 Now and then the player is mistaken for a dropped echo. The app then looks around for about 20 seconds and goes on.
@@ -111,23 +117,36 @@ and what it reads, which is the quickest way to see why a step is waiting.
 
 | Starter | Desktop task | You still set up |
 | --- | --- | --- |
-| Domain challenge, Tacet Suppression | Forgery, Simulation, Tacet | Controls, the claim button |
+| Domain challenge, Tacet Suppression | Forgery, Simulation, Tacet | Controls |
+| Daily Forgery Challenge | Daily Task, *Which to Farm* | Controls, menu icons, the name of your Forgery |
+| Forgery until the stamina is used | The fights of the row above | Controls; start it inside the challenge |
+| Tacet Discord nests, Nightmare nests | Daily Task, *Auto Farm all Nightmare Nest* | Controls, menu icons |
+| Leave a challenge | | The door icon |
 | Boss echo farm | Farm Echo | Controls |
-| Nightmare nest | Nightmare Nest | Controls, the menu icon |
 | Guidebook travel, Fast travel | Fast Travel | The place name |
 | Daily rewards, Mail, Battle pass | Daily Task | Menu icons |
-| Daily routine | Daily Task | Runs the three above; add your farming flow |
+| Daily routine | Daily Task | Runs mail, Forgery, both kinds of nests, daily rewards and battle pass |
 | Merge discarded echoes | Merge Echo | Two buttons |
 | Enhance and tune one echo | Enhance Echo | One button, your wanted stats |
 | Switch account, Log in | Multi Account | Icons, the account name |
 | Auto combat, Auto pick-up, Skip dialogue | Same names | Images |
 | Map position check | First part of Farm Map | The minimap |
 
-Domain and Tacet flows read your stamina before every claim and stop when it is too low or
+Daily Forgery Challenge opens the list with **Go** on the Waveplates row of the Guidebook's Activity page, so it only
+works until you have spent 180 Waveplates that day. It then repeats the fight, claiming twice at a time, until fewer than
+40 Waveplates are left. To farm another Forgery, change the row's name in its step 6. The nests cost no Waveplates.
+Each takes 4 to 6 minutes, so all of them take about an hour; remove those two steps from Daily routine for a short one.
+The nightmare bosses below the Nightmare nests are left out.
+
+When a routine ends, its message names every part that stopped early and why. *Untouched nest: time limit reached* only
+means that no nest was left. Do not touch the phone meanwhile: your finger gets in the way of the app's.
+
+Domain, Forgery and Tacet flows read your stamina before every claim and stop when it is too low or
 unreadable, so they never reach the offer to refill it.
 
 Guidebook travel works for rows with a **Go** button. A **Challenge** button opens a team page and
-starts a fight, so the flow leaves those rows alone.
+starts a fight, so that flow leaves those rows alone. The nest flows are the opposite: they use **Challenge** and skip
+nests that only have **Go**.
 
 Not available as flows: overworld hunt and map farming (use **Farming**), the
 weekly Garden (icons only), cultivation planning, changing an echo's main stat, reviving
@@ -142,6 +161,7 @@ after death, and combat that reacts to energy or forte gauges.
 | Repeat controls until text | Fights or walks until words appear |
 | Check a number | Reads the number next to a text, such as `/240`, and continues only from a minimum |
 | Count matching texts | Continues when enough of the listed words are visible, such as echo stats |
+| Walk to the reward marker | After a won fight, follows the game's chest marker until the given prompt appears |
 | Walk to a dropped echo | Looks around and walks straight to an echo until the given prompt appears |
 | Find my position on the map | Opens the full map, learns its zoom, closes it, then follows your position on it until the time limit. It only looks: it does not walk or fight |
 | Tap when seen, Wait until seen, Repeat controls until seen | The same with a taught image |

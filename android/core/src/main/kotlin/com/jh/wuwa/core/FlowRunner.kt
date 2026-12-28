@@ -27,6 +27,16 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         else Rotation.parse(step.rotation).beats(program.layout ?: ANY_SCREEN)
     }
 
+    /**
+     * Steps that scroll, turn or walk until a text shows. They look before every move: on a slow phone the
+     * wanted row would otherwise scroll away while it is being read. A fight cannot wait for that.
+     */
+    private val careful = flow.steps.map { step ->
+        step.kind == StepKind.REPEAT_UNTIL_TEXT && Rotation.parse(step.rotation).controls.all {
+            it == GameControl.STICK_CENTER || it == GameControl.STICK_EDGE
+        }
+    }
+
     @Volatile private var ownTaps = 0
     @Volatile private var child: FlowRunner? = null
     override val completedTaps: Int get() = ownTaps + (child?.completedTaps ?: 0)
@@ -47,7 +57,9 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             child?.let { return it.senseRequest }
             val step = flow.steps[stepIndex]
             return when {
-                step.kind.reads -> SenseRequest(true, step.area, step.kind == StepKind.WALK_TO_ECHO)
+                step.kind.reads -> SenseRequest(
+                    true, step.area, step.kind == StepKind.WALK_TO_ECHO, marker = step.kind == StepKind.WALK_TO_REWARD,
+                )
                 step.kind == StepKind.FIND_POSITION -> SenseRequest(map = mapRequest)
                 else -> SenseRequest.NONE
             }
@@ -57,6 +69,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private var lastFrameMs = -1L
     private var lastTextMs = -1L
     private var lastEchoMs = -1L
+    private var lastMarkerMs = -1L
     /** Only observations captured after this moment may confirm the current step. */
     private var evidenceAfterMs = startedAtMs
     private var matched = 0
@@ -76,6 +89,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private var looks = 0
     private var finds = 0
     private var mapSummary = ""
+    /** Other flows that ended before finishing even once, for the closing message. */
+    private val skipped = mutableListOf<String>()
     private var beatIndex = 0
     private var restUntilMs = 0L
     private var pendingSinceMs: Long? = null
@@ -135,8 +150,10 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         }
         if (freshFrame == null) return RoutineDecision.Wait
         if (step.kind == StepKind.WALK_TO_ECHO) return steer(senses, step, nowMs)
+        if (step.kind == StepKind.WALK_TO_REWARD) return approach(senses, step, nowMs)
         // Hold fire while the end condition is being confirmed, so attacks do not land on it.
         if (!step.kind.needsRotation || matched > 0 || nowMs < restUntilMs) return RoutineDecision.Wait
+        if (careful[stepIndex] && lastTextMs <= evidenceAfterMs) return RoutineDecision.Wait
         return perform(step, freshFrame, nowMs)
     }
 
@@ -172,8 +189,10 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         child = null
         return when (active.outcome) {
             FlowOutcome.COMPLETED -> advance(nowMs)
-            FlowOutcome.CONDITION -> if (step.onTimeout == OnTimeout.SKIP) advance(nowMs, step.skipSteps)
-            else finish("${step.label}: ${decision.reason}", FlowOutcome.CONDITION)
+            FlowOutcome.CONDITION -> if (step.onTimeout == OnTimeout.SKIP) {
+                if (active.completedLoops == 0) skipped += "${step.label}: ${decision.reason}"
+                advance(nowMs, step.skipSteps)
+            } else finish("${step.label}: ${decision.reason}", FlowOutcome.CONDITION)
             else -> fail("${step.label}: ${decision.reason}")
         }
     }
@@ -218,7 +237,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         }
         lastFrameMs = frame.capturedAtMs
         val image = requireNotNull(images[stepIndex])
-        val similarity = TemplateMatcher.similarity(frame, image)
+        val similarity = TemplateMatcher.seen(frame, image)
         if (tappedAt != null) {
             absent = if (similarity < step.matchThreshold - DISAPPEAR_MARGIN) absent + 1 else 0
             describe("tapped, waiting for it to disappear")
@@ -234,7 +253,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private fun observeText(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision? {
         val text = senses.text
         if (text == null || text.capturedAtMs <= lastTextMs || text.capturedAtMs <= evidenceAfterMs ||
-            nowMs - text.capturedAtMs !in 0..(if (step.kind == StepKind.WALK_TO_ECHO) MAX_ECHO_AGE_MS else MAX_TEXT_AGE_MS) || text.area != step.area
+            nowMs - text.capturedAtMs !in 0..MAX_READING_AGE_MS || text.area != step.area
         ) {
             if (!firstReadSeen) {
                 // The first read also loads the models; do not charge that to the step.
@@ -311,7 +330,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         ).also { mapRequest = it }
         val reading = senses.map
         if (reading == null || reading.phase != request.phase || reading.capturedAtMs <= lastMapMs ||
-            reading.capturedAtMs <= evidenceAfterMs || nowMs - reading.capturedAtMs !in 0..MAX_TEXT_AGE_MS
+            reading.capturedAtMs <= evidenceAfterMs || nowMs - reading.capturedAtMs !in 0..MAX_READING_AGE_MS
         ) return null
         lastMapMs = reading.capturedAtMs
         val point = reading.point
@@ -351,7 +370,7 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
     private fun steer(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision {
         val echoes = senses.echoes
         if (matched > 0 || echoes == null || echoes.capturedAtMs <= lastEchoMs ||
-            echoes.capturedAtMs <= evidenceAfterMs || nowMs - echoes.capturedAtMs !in 0..MAX_ECHO_AGE_MS
+            echoes.capturedAtMs <= evidenceAfterMs || nowMs - echoes.capturedAtMs !in 0..MAX_READING_AGE_MS
         ) return RoutineDecision.Wait
         lastEchoMs = echoes.capturedAtMs
         val layout = requireNotNull(program.layout)
@@ -375,6 +394,40 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             GesturePresets.holdStick(
                 layout.point(GameControl.STICK_CENTER), layout.stickTarget(Math.toDegrees(atan2(right, ahead))),
                 (hypot(right, ahead) * WALK_MS).toLong().coerceIn(150, 700),
+            ), nowMs,
+        )
+    }
+
+    /** Turns the camera until the reward marker is in front, then walks to it until its prompt is confirmed. */
+    private fun approach(senses: Senses, step: FlowStep, nowMs: Long): RoutineDecision {
+        val marker = senses.marker
+        if (matched > 0 || marker == null || marker.capturedAtMs <= lastMarkerMs ||
+            marker.capturedAtMs <= evidenceAfterMs || nowMs - marker.capturedAtMs !in 0..MAX_READING_AGE_MS
+        ) return RoutineDecision.Wait
+        lastMarkerMs = marker.capturedAtMs
+        farEcho = false
+        val layout = requireNotNull(program.layout)
+        val point = marker.point
+        if (point == null) {
+            if (searchTurns++ >= MAX_SEARCH_TURNS) return unmet(step, nowMs, "no reward marker found")
+            describe("looking around for the reward marker")
+            return touch(GesturePresets.look(SEARCH_TURN, 0f), nowMs)
+        }
+        searchTurns = 0
+        val right = (point.x - 0.5) * layout.frameWidth / layout.frameHeight
+        if (hypot((point.x - 0.5) / MARKER_ACROSS, (point.y - 0.5) / MARKER_DOWN) > MARKER_EDGE) {
+            describe("turning to the reward")
+            // Beside the player the reward is only just out of view, and a large turn would swing past it.
+            val turn = if (point.y > 0.6f) MAX_TURN else MAX_TURN / 2
+            return touch(GesturePresets.look(if (right < 0) -turn else turn, 0f), nowMs)
+        }
+        describe("walking to the reward")
+        farEcho = point.y < 0.5
+        return touch(
+            GesturePresets.holdStick(
+                layout.point(GameControl.STICK_CENTER),
+                layout.stickTarget(Math.toDegrees(atan2(right, (FEET - point.y).coerceAtLeast(0.05)))),
+                if (farEcho) 700 else 400,
             ), nowMs,
         )
     }
@@ -408,8 +461,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         ownTaps += 1
         val step = flow.steps[stepIndex]
         // Look again after every move. On a long way, a look while walking is good enough and saves half the time.
-        if (step.kind == StepKind.WALK_TO_ECHO) evidenceAfterMs = if (farEcho) dispatchedAt else nowMs
-        if (step.kind == StepKind.FIND_POSITION) evidenceAfterMs = nowMs
+        if (step.kind == StepKind.WALK_TO_ECHO || step.kind == StepKind.WALK_TO_REWARD) evidenceAfterMs = if (farEcho) dispatchedAt else nowMs
+        if (step.kind == StepKind.FIND_POSITION || careful[stepIndex]) evidenceAfterMs = nowMs
         if (step.kind != StepKind.TAP_IMAGE && step.kind != StepKind.TAP_TEXT) return
         if (!step.waitUntilGone) {
             advance(nowMs)
@@ -453,7 +506,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
             completedLoops += 1
             if (completedLoops >= flow.loops) {
                 return finish(
-                    "Finished $completedLoops loop${if (completedLoops == 1) "" else "s"}$mapSummary",
+                    "Finished $completedLoops loop${if (completedLoops == 1) "" else "s"}$mapSummary" +
+                        skipped.joinToString("") { " · $it" },
                     FlowOutcome.COMPLETED,
                 )
             }
@@ -484,9 +538,8 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         const val REQUIRED_READS = 2
         const val DISAPPEAR_MARGIN = 0.10
         const val READY_THRESHOLD = 0.85
-        const val MAX_TEXT_AGE_MS = 5_000L
-        /** A hot phone needs over five seconds, and the character stands still meanwhile. */
-        const val MAX_ECHO_AGE_MS = 10_000L
+        /** A hot phone needs over five seconds for a busy page, and nothing moves meanwhile. */
+        const val MAX_READING_AGE_MS = 10_000L
         const val READ_GRACE_MS = 10_000L
         const val MODEL_LOAD_GRACE_MS = 30_000L
         const val NEAR = 0.04f
@@ -500,6 +553,11 @@ class FlowRunner(override val program: FlowProgram, private val startedAtMs: Lon
         /** About 40 degrees. The player's body hides an echo straight ahead, and a wider turn would skip past it. */
         const val SEARCH_TURN = 0.13f
         const val MAX_SEARCH_TURNS = 12
+        /** A marker for something out of sight slides along an oval with these half axes. */
+        const val MARKER_ACROSS = 0.33
+        const val MARKER_DOWN = 0.277
+        const val MARKER_EDGE = 0.94
+        const val MAX_TURN = 0.3f
 
         /** Lets camera and scroll rotations run before any control has been placed. */
         val ANY_SCREEN = ControlLayout(1, 1, emptyMap())

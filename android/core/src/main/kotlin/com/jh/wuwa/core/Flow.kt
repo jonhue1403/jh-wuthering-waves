@@ -22,6 +22,10 @@ enum class StepKind(
         "Walk to a dropped echo", needsText = true, reads = true,
         controls = setOf(GameControl.STICK_CENTER, GameControl.STICK_EDGE),
     ),
+    WALK_TO_REWARD(
+        "Walk to the reward marker", needsText = true, reads = true,
+        controls = setOf(GameControl.STICK_CENTER, GameControl.STICK_EDGE),
+    ),
     FIND_POSITION("Find my position on the map", controls = setOf(GameControl.MINIMAP)),
     TAP_IMAGE("Tap when seen", needsImage = true),
     WAIT_IMAGE("Wait until seen", needsImage = true),
@@ -141,7 +145,7 @@ data class Flow(
         if (missing.isNotEmpty()) add("set the position of ${missing.joinToString { it.title }}")
         else runCatching {
             if (layout != null && rotation != null) rotation.beats(layout)
-            if (layout != null && kind == StepKind.WALK_TO_ECHO) layout.stickTarget(MoveDirection.FORWARD)
+            if (layout != null && (kind == StepKind.WALK_TO_ECHO || kind == StepKind.WALK_TO_REWARD)) layout.stickTarget(MoveDirection.FORWARD)
         }.onFailure { add(it.message.orEmpty()) }
     }
 
