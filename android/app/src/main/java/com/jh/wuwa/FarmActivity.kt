@@ -31,7 +31,7 @@ import com.jh.wuwa.core.WorldKind
 import com.jh.wuwa.runtime.Perception
 import com.jh.wuwa.runtime.SessionController
 
-/** Shows the mobs, plants, ores and chests of a map with their pictures, nearest first, and farms the one picked. */
+/** Shows the materials, mobs, plants, ores and chests of a map with their pictures, nearest first, and farms the one picked. */
 class FarmActivity : ShellActivity() {
     private lateinit var catalog: WorldCatalog
     private lateinit var summary: TextView
@@ -59,7 +59,9 @@ class FarmActivity : ShellActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        catalog = assets.open("world.txt").bufferedReader().useLines(WorldCatalog::parse)
+        catalog = assets.open("world.txt").bufferedReader().useLines { world ->
+            assets.open("materials.txt").bufferedReader().useLines { WorldCatalog.parse(world, it) }
+        }
         map = prefs.getInt("map", 0).takeIf { it in catalog.maps } ?: mapIds.first()
 
         val list = Ui.panel(this)
@@ -67,10 +69,11 @@ class FarmActivity : ShellActivity() {
             WorldKind.entries.forEach { entry ->
                 val tab = Ui.label(context, entry.title, 13f, bold = true).apply {
                     gravity = Gravity.CENTER
+                    maxLines = 1
                     setOnClickListener { kind = entry; picked = null; rebuild() }
                 }
                 tabs[entry] = tab
-                addView(tab, LinearLayout.LayoutParams(0, Ui.dp(context, 38), 1f).apply { marginEnd = Ui.dp(context, 4) })
+                addView(tab, LinearLayout.LayoutParams(0, Ui.dp(context, 38), entry.title.length + 2f).apply { marginEnd = Ui.dp(context, 4) })
             }
         })
         search = Ui.input(this, "Search by name").apply {
@@ -166,14 +169,14 @@ class FarmActivity : ShellActivity() {
         listOf(maps, stops, fights).forEach { (it.parent as? ViewGroup)?.removeView(it) }
         details.removeAllViews()
         val entry = picked
-        val collecting = kind != WorldKind.MOB
+        val collecting = kind == WorldKind.GATHER || kind == WorldKind.CHEST
         if (entry != null) details.addView(Ui.panel(this).apply {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(picture(entry), LinearLayout.LayoutParams(Ui.dp(context, 84), Ui.dp(context, 84)).apply { marginEnd = Ui.dp(context, 14) })
                 val words = Ui.column(context)
                 words.addView(Ui.label(context, entry.title, 19f, bold = true))
-                words.addView(Ui.label(context, entry.chinese, 13f, Ui.muted))
+                words.addView(Ui.label(context, entry.chinese, 13f, Ui.muted).apply { maxLines = 3; ellipsize = TextUtils.TruncateAt.END })
                 val far = rows.distances[entry]?.let { "  ·  nearest ${it.toInt()} m" }.orEmpty()
                 words.addView(Ui.label(context, "${entry.places.getValue(map).size} on this map$far", 13f, Ui.accent))
                 addView(words, LinearLayout.LayoutParams(0, -2, 1f))
@@ -219,9 +222,9 @@ class FarmActivity : ShellActivity() {
             .show()
     }
 
-    /** What the button in the game says next to such a thing; null for mobs, which are fought. */
+    /** What the button in the game says next to such a thing; null for mobs, which are fought, and their drops. */
     private fun prompt(entry: WorldEntry): TextQuery? = when (entry.kind) {
-        WorldKind.MOB -> null
+        WorldKind.MATERIAL, WorldKind.MOB -> null
         // No general words such as Open: the game uses them on challenge and shop buttons too.
         else -> TextQuery("${entry.title}|${entry.chinese}")
     }
@@ -244,7 +247,9 @@ class FarmActivity : ShellActivity() {
             val words = Ui.column(context)
             words.addView(Ui.label(context, entry.title, 14f, bold = true).apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             val far = distances[entry]?.let { "  ·  ${it.toInt()} m" }.orEmpty()
-            words.addView(Ui.label(context, "${entry.chinese}  ·  ${entry.places.getValue(map).size}$far", 12f, Ui.muted).apply { maxLines = 1 })
+            val count = "${entry.places.getValue(map).size}$far"
+            words.addView(Ui.label(context, if (entry.kind == WorldKind.MATERIAL) "$count  ·  ${entry.chinese}" else "${entry.chinese}  ·  $count", 12f, Ui.muted)
+                .apply { maxLines = 1; ellipsize = TextUtils.TruncateAt.END })
             addView(words, LinearLayout.LayoutParams(0, -2, 1f))
         }
     }

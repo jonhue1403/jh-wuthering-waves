@@ -12,6 +12,7 @@ import http.client
 import io
 import json
 import shutil
+import sys
 import urllib.request
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -116,6 +117,11 @@ def main():
     names = json.loads((HERE / "world_names.json").read_text("utf-8"))
     text = render(states, beacons, entries, pictures, names)
     (ASSETS / "world.txt").write_text(text, encoding="utf-8", newline="\n")
+    # The desktop version reads its table of material drops directly; the phone needs it as a file.
+    sys.path.insert(0, str(HERE.parents[1]))
+    from src.overworld.farming.materials import MATERIALS
+    (ASSETS / "materials.txt").write_text(
+        "".join("\t".join((name, *mobs)) + "\n" for name, mobs in MATERIALS.items()), encoding="utf-8", newline="\n")
     (DESKTOP_ASSETS / "pictures").mkdir(parents=True, exist_ok=True)
     (DESKTOP_ASSETS / "world.txt").write_text(text, encoding="utf-8", newline="\n")
     for name in saved:

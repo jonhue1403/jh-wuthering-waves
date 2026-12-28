@@ -10,6 +10,7 @@ import com.jh.wuwa.core.ColorFrame
 import com.jh.wuwa.core.EchoDetector
 import com.jh.wuwa.core.HealthBars
 import com.jh.wuwa.core.PositionReading
+import com.jh.wuwa.core.RewardMarker
 import com.jh.wuwa.core.SenseRequest
 import com.jh.wuwa.core.Senses
 import com.jh.wuwa.core.Tensor
@@ -57,7 +58,7 @@ internal object Perception {
                 val result = active.read(frame, request)
                 Log.i("JHWuwaPerception", "text=${request.text} echoes=${result.echoes?.boxes?.map { "%.2f,%.2f %.2fx%.2f".format(it.center.x, it.center.y, it.right - it.left, it.bottom - it.top) }} lines=${result.text?.items?.size} " +
                     "map=${result.map} position=${result.position?.text} camera=${result.position?.camera?.toInt()} " +
-                    "enemies=${result.enemies?.bars?.size} low=${result.enemies?.lowHealth} " +
+                    "enemies=${result.enemies?.bars?.size} low=${result.enemies?.lowHealth} marker=${result.marker?.point} " +
                     "ms=${SystemClock.elapsedRealtime() - started}")
                 onResult(result)
             } catch (error: Exception) {
@@ -94,6 +95,7 @@ private class OnnxScreenReader(private val context: Context) : ScreenReader {
         // Without a corner the frame itself is the corner: nothing else was asked for.
         if (request.position) (frame.corner ?: frame).let { PositionReading(text.readLine(it), it.capturedAtMs, it.camera) } else null,
         if (request.enemies) HealthBars.find(frame) else null,
+        if (request.marker) RewardMarker.find(frame) else null,
     )
 
     private fun load(asset: String): TensorModel {

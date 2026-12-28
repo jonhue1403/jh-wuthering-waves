@@ -104,4 +104,31 @@ class GeometryAndVisionTest {
         assertFalse(result.isNaN())
         assertTrue(result in 0.0..1.0)
     }
+
+    /** The game's icons are white strokes on whatever scenery is behind them. */
+    private fun iconFrame(background: Int, strokes: Int = 255) = GrayFrame(96, 64, ByteArray(96 * 64) {
+        val x = it % 96
+        val y = it / 96
+        (if (x in 30..34 || x in 60..64 || y in 30..34) strokes else background).toByte()
+    }, 100)
+
+    @Test
+    fun whiteIconIsSeenOverAnySceneryButNotOnBlankOrDifferentScreens() {
+        val icon = TemplateMatcher.capture(iconFrame(80), testRegion)
+        assertTrue(TemplateMatcher.similarity(iconFrame(190), icon) < 0.95)
+        for (background in listOf(10, 80, 150, 190, 215)) {
+            assertTrue("background $background", TemplateMatcher.seen(iconFrame(background), icon) >= 0.95)
+        }
+        val white = GrayFrame(96, 64, ByteArray(96 * 64) { (if (it % 7 == 0) 235 else 250).toByte() }, 100)
+        assertTrue(TemplateMatcher.seen(white, icon) < 0.80)
+        assertTrue(TemplateMatcher.seen(iconFrame(80, strokes = 90), icon) < 0.95)
+        assertTrue(TemplateMatcher.seen(patternedFrame(100), icon) < 0.80)
+    }
+    @Test
+    fun sameIconIsSeenWhenBrighterButNotWhenDimmer() {
+        val tab = TemplateMatcher.capture(iconFrame(20, strokes = 150), testRegion)
+        assertTrue(TemplateMatcher.similarity(iconFrame(80, strokes = 230), tab) < 0.95)
+        assertTrue(TemplateMatcher.seen(iconFrame(80, strokes = 230), tab) >= 0.95)
+        assertTrue(TemplateMatcher.seen(iconFrame(5, strokes = 40), tab) < 0.95)
+    }
 }

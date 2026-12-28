@@ -88,6 +88,7 @@ class RunFlowTest {
         val decisions = r.drive(100, 3_000, ::silentText)
         assertEquals(listOf(skillPoint), performedPoints(decisions))
         assertEquals(FlowOutcome.COMPLETED, r.outcome)
+        assertTrue(r.message, r.message.startsWith("Finished 1 loop · Run child: Stopped at step 1"))
     }
 
     @Test
