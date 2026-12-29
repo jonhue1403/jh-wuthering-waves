@@ -116,6 +116,14 @@ class WorldCatalog:
                 return entry
         return None
 
+    def maps_near(self, reading: tuple[int, int, int]) -> list[int]:
+        """Every map with a beacon near these coordinates; more than one where the maps overlap."""
+        from .coordinates import near
+        from .planner import MAX_WALK
+
+        return [map_id for map_id, beacons in self.beacons.items()
+                if any(beacon.distance_to(near(beacon, reading[0], reading[1])) <= MAX_WALK for beacon in beacons)]
+
     def likely_map(self, reading: tuple[int, int, int], used: int) -> int:
         """Map the player is most likely on; overlapping coordinates keep ``used`` when a beacon is near."""
         from .coordinates import near

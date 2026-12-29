@@ -1,14 +1,16 @@
+import math
 import unittest
 from contextlib import ExitStack
 from unittest.mock import Mock, call, patch
 
 import numpy as np
 from ok import Box
+from ok.core.config_schema import config_visibility
 
 from src.overworld.farming.catalog import Place, WorldCatalog, WorldEntry
 from src.overworld.farming.map_view import MapView
 from src.task.BaseCombatTask import CharDeadException
-from src.task.FarmWorldTask import GAINED_AREA, FarmWorldTask
+from src.task.FarmWorldTask import GAINED_AREA, KIND_LABELS, KIND_LISTS, FarmWorldTask
 from src.task.WWOneTimeTask import WWOneTimeTask
 
 
@@ -78,9 +80,56 @@ class TestFarmWorldTask(unittest.TestCase):
             stack.enter_context(patch("src.task.FarmWorldTask.minimap_camera.read_camera", return_value=camera))
             task.run()
 
+    def test_the_page_asks_only_for_the_kind_and_one_thing_of_it(self):
+        task = self._make_task()
+        catalog = WorldCatalog.load()
+        self.assertEqual({"Kind", *KIND_LISTS.values()}, set(task.default_config))
+        visible = config_visibility(task.config, task.config_type)
+        for label, kind in KIND_LABELS.items():
+            with self.subTest(label):
+                task.config["Kind"] = label
+                self.assertEqual(["Kind", KIND_LISTS[label]], [key for key in task.default_config if visible(key)])
+                options = task.config_type[KIND_LISTS[label]]["options"]
+                self.assertEqual(sorted(entry.title for entry in catalog.entries if entry.kind == kind), options)
+                self.assertIn(task.config[KIND_LISTS[label]], options)
+        self.assertIsNotNone(task.validate_config("Kind", "material"))  # Saved by an earlier version.
+        self.assertIsNone(task.validate_config("Kind", "Materials"))
+
+    def test_farms_every_place_unless_the_farming_page_set_a_number(self):
+        places = tuple(Place(100 + 50 * i, 100) for i in range(7))
+        catalog = _make_catalog([WorldEntry("mob", "Wolf", "", "", {8: places})])
+        for choose, cleared in ((False, 7), (True, 2)):
+            with self.subTest(farming_page=choose):
+                task = self._make_task()
+                if choose:
+                    task.choose("Wolf", "mob", 8, 2)
+                else:
+                    task.config.update({"Kind": "Mobs", "Mob": "Wolf"})
+                here = [places[0]]
+                task.ocr.side_effect = lambda *_, **__: _ocr(f"{here[0].x},100,10 2026-12-25", x=10, y=1040)
+                task.in_combat.return_value = True
+
+                def walk(walker, start, height, camp, *_):
+                    here[0] = walker.here = camp
+                    walker.height = height
+                    return "combat"
+
+                task._walk = walk
+                task._clear_camp = Mock(return_value="cleared")
+                self._run(task, catalog)
+                self.assertEqual(cleared, task.info["Cleared"], task.info)
+
+    def test_a_choice_from_the_farming_page_does_not_outlive_its_run(self):
+        task = self._make_task()
+        task.choose("Wolf", "mob", 8, 2)
+        self.assertEqual((8, 2), task._map_and_stops("Wolf"))
+        self.assertEqual((0, math.inf), task._map_and_stops("Wolf"))
+        task.choose("Wolf", "mob", 8, 2)  # Never ran, and then something else was picked on the Tasks page.
+        self.assertEqual((0, math.inf), task._map_and_stops("Bear"))
+
     def test_target_not_found_sends_no_input(self):
         task = self._make_task()
-        task.config.update({"Target": "Missing Mob", "Kind": "mob", "Map": 8})
+        task.choose("Missing Mob", "mob", 8, 5)
         catalog = _make_catalog([])
         self._run(task, catalog)
         task.send_key.assert_not_called()
@@ -101,7 +150,7 @@ class TestFarmWorldTask(unittest.TestCase):
 
     def test_start_outside_the_world_stops_with_a_reason(self):
         task = self._make_task()
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8})
+        task.choose("Wolf", "mob", 8, 5)
         task.wait_in_team_and_world.return_value = None
         self._run(task, _make_catalog([WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})]))
         self.assertIn("open world", task.info["Action"])
@@ -124,7 +173,7 @@ class TestFarmWorldTask(unittest.TestCase):
         for ready_after, action in ((2, "Reached 1 places"), (99, "team character")):
             with self.subTest(ready_after=ready_after):
                 task = self._make_task()
-                task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+                task.choose("Wolf", "mob", 8, 1)
                 task.in_team.side_effect = lambda: (
                     (True, 1, 3) if task.send_key.call_count >= ready_after else (False, -1, 4))
                 task.ocr.return_value = _ocr("100,100,10 2026-12-25", x=10, y=1040)
@@ -139,7 +188,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task = self._make_task()
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(100, 100),)})
         catalog = _make_catalog([entry])
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.choose("Wolf", "mob", 8, 1)
 
         pos = [100, 112]
         holding_w = [False]
@@ -186,7 +235,7 @@ class TestFarmWorldTask(unittest.TestCase):
                 task = self._make_task()
                 entry = WorldEntry(kind, eng, chn, "", {8: (Place(10, 10),)})
                 catalog = _make_catalog([entry])
-                task.config.update({"Target": eng, "Kind": kind, "Map": 8, "Places to Visit": 1})
+                task.choose(eng, kind, 8, 1)
                 f_pressed = [False]
 
                 def send_key(key, **kwargs):
@@ -214,7 +263,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task = self._make_task()
         entry = WorldEntry("gather", "Sweet Flower", "甜甜花", "", {8: (Place(10, 10),)})
         catalog = _make_catalog([entry])
-        task.config.update({"Target": "Sweet Flower", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+        task.choose("Sweet Flower", "gather", 8, 1)
         task.find_one.return_value = Box(1100, 500, 32, 32, name="pick_up_f_hcenter_vcenter")
         rows = [
             Box(1300, 500, 120, 32, name="Synthesis Bench"),
@@ -240,7 +289,7 @@ class TestFarmWorldTask(unittest.TestCase):
                 task = self._make_task()
                 entry = WorldEntry("gather", "Sweet Flower", "甜甜花", "", {8: (Place(10, 10),)})
                 catalog = _make_catalog([entry])
-                task.config.update({"Target": "Sweet Flower", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+                task.choose("Sweet Flower", "gather", 8, 1)
                 task.find_one.return_value = Box(1100, 500, 32, 32, name="pick_up_f_hcenter_vcenter")
                 task.ocr.side_effect = lambda *args, **kwargs: (
                     _ocr(prompt_text) if "box" in kwargs else _ocr("10,10,5 2026-12-25", x=10, y=1040)
@@ -259,7 +308,7 @@ class TestFarmWorldTask(unittest.TestCase):
         beacons = [Place(4990 - i * 10, 0) for i in range(5)]
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(5000, 0),)})
         catalog = _make_catalog([entry], beacons=beacons)
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 5})
+        task.choose("Wolf", "mob", 8, 5)
         map_open = [False]
 
         def send_key(key, **kwargs):
@@ -301,7 +350,7 @@ class TestFarmWorldTask(unittest.TestCase):
         camp = Place(5000, 0)
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (camp,)})
         catalog = _make_catalog([entry], beacons=[beacon])
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.choose("Wolf", "mob", 8, 1)
         map_open = [False]
         pos = [0, 0]
 
@@ -339,7 +388,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task = self._make_task()
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
         catalog = _make_catalog([entry])
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.choose("Wolf", "mob", 8, 1)
         task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,30,10 2026-12-25", x=10, y=1040)
         holding_w = [False]
 
@@ -362,7 +411,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task.mouse_up.assert_any_call(key="middle")
 
         task2 = self._make_task()
-        task2.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task2.choose("Wolf", "mob", 8, 1)
         task2.ocr.side_effect = lambda *args, **kwargs: _ocr("0,30,10 2026-12-25", x=10, y=1040)
         frames = [0]
 
@@ -382,7 +431,7 @@ class TestFarmWorldTask(unittest.TestCase):
         places = tuple(Place(i * 50, 0) for i in range(5))
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: places})
         catalog = _make_catalog([entry])
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 2})
+        task.choose("Wolf", "mob", 8, 2)
 
         pos = [0, 0]
         holding_w = [False]
@@ -432,7 +481,7 @@ class TestFarmWorldTask(unittest.TestCase):
             with self.subTest(shown=shown):
                 task = self._make_task()
                 entry = WorldEntry("gather", "Fluorite", "龙萤石", "", {8: (Place(10, 10),)})
-                task.config.update({"Target": "Fluorite", "Kind": "gather", "Map": 8, "Places to Visit": 1})
+                task.choose("Fluorite", "gather", 8, 1)
                 lines = list(shown)
                 task.ocr.side_effect = lambda *area, **_: (
                     _ocr(lines.pop(0) if len(lines) > 1 else lines[0])
@@ -445,7 +494,7 @@ class TestFarmWorldTask(unittest.TestCase):
     def test_turns_the_camera_when_the_coordinates_are_unreadable(self):
         task = self._make_task()
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 1})
+        task.choose("Wolf", "mob", 8, 1)
         task.in_combat.return_value = True
         task.ocr.side_effect = lambda *_, **__: _ocr(
             "0,0,10 2026-12-25" if task.middle_click.called else "14:04+8HD", x=10, y=1040
@@ -464,7 +513,7 @@ class TestFarmWorldTask(unittest.TestCase):
         task = self._make_task()
         entry = WorldEntry("mob", "Wolf", "狼", "", {8: (Place(0, 0),)})
         catalog = _make_catalog([entry])
-        task.config.update({"Target": "Wolf", "Kind": "mob", "Map": 8, "Places to Visit": 5})
+        task.choose("Wolf", "mob", 8, 5)
         task.ocr.side_effect = lambda *args, **kwargs: _ocr("0,0,10 2026-12-25", x=10, y=1040)
         task.in_combat.return_value = True
         task.combat_once.side_effect = CharDeadException("dead")

@@ -203,10 +203,7 @@ class FarmingTab(CustomTab):
         map_id = self.current_map_id()
         if task is None or task.enabled or entry is None or map_id is None:
             return
-        task.config["Target"] = entry.title
-        task.config["Kind"] = entry.kind
-        task.config["Map"] = map_id
-        task.config["Places to Visit"] = self.places_spin.value()
+        task.choose(entry.title, entry.kind, map_id, self.places_spin.value())
         og.app.start_controller.start(task)
         self.refresh_status()
 

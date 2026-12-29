@@ -123,8 +123,7 @@ class TestFarmingTab(unittest.TestCase):
         self.assertNotIn("Kronablight", item.text())  # Not in Lahai-Roi.
         self.tab.list_widget.setCurrentRow(0)
         self.tab.start_clicked()
-        self.assertEqual(("Exoswarm Core", "material", 906),
-                         tuple(self.task.config[key] for key in ("Target", "Kind", "Map")))
+        self.task.choose.assert_called_once_with("Exoswarm Core", "material", 906, 5)
 
     def test_start_writes_config_and_starts(self):
         self.tab.set_kind("chest")
@@ -136,12 +135,7 @@ class TestFarmingTab(unittest.TestCase):
         self.tab.start_button.click()
 
         self.executor.get_task_by_class.assert_called_with(FakeFarmWorldTask)
-        self.assertEqual(self.task.config, {
-            "Target": "Standard Supply Chest",
-            "Kind": "chest",
-            "Map": self.tab.current_map_id(),
-            "Places to Visit": 12,
-        })
+        self.task.choose.assert_called_once_with("Standard Supply Chest", "chest", self.tab.current_map_id(), 12)
         og.app.start_controller.start.assert_called_once_with(self.task)
 
     def test_every_row_has_icon_without_raising_and_caches_pictures(self):
