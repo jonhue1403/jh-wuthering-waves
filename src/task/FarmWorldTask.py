@@ -10,13 +10,15 @@ import cv2
 from ok import TaskDisabledException
 
 from src.overworld.farming import coord_digits, coordinates, map_view, minimap_camera, planner
-from src.overworld.farming.catalog import KINDS, Place, WorldCatalog, WorldEntry
+from src.overworld.farming.catalog import Place, WorldCatalog, WorldEntry
 from src.overworld.farming.walker import ARRIVED, NEAR_ITEM, Step, Walker
 from src.overworld.farming.way_around import WayAround
 from src.task.BaseCombatTask import BaseCombatTask, CharDeadException, CharRevivedException
 from src.task.WWOneTimeTask import WWOneTimeTask
 from src.task.task_icons import task_icon
 
+KIND_LABELS = {"Materials": "material", "Mobs": "mob", "Plants & Ores": "gather", "Chests": "chest"}
+KIND_LISTS = {"Materials": "Material", "Mobs": "Mob", "Plants & Ores": "Plant or Ore", "Chests": "Chest"}
 COORD_BOX = (0.0, 0.955, 0.25, 1.0)
 MAP_ICON_AREA = (0.1, 0.1, 0.9, 0.9)
 MAP_ZOOM_SLIDER = (0.943, 0.515)
@@ -83,21 +85,20 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
     def __init__(self, *args, **kwargs):
         super().__init__(*args, **kwargs)
         self.name = "Farm World"
-        self.description = "Fast travel near a chosen mob, plant, ore or chest, walk there, and fight or collect it."
+        self.description = "Choose a kind, then what to farm. It travels, fights and collects until you stop it."
         self.icon = task_icon("map")
-        self.default_config.update({
-            "Target": "",
-            "Kind": "mob",
-            "Map": 0,
-            "Places to Visit": 5,
-        })
-        self.config_description.update({
-            "Target": "Exact English or Chinese name of the material, mob, plant, ore or chest.",
-            "Kind": "Entry type: material (every mob that drops it), mob, gather or chest.",
-            "Map": "Map ID to farm; 0 detects the map from your coordinates.",
-            "Places to Visit": "Number of cleared or collected places before stopping (1 to 100). Empty places do not count.",
-        })
-        self.config_type["Kind"] = {"type": "drop_down", "options": list(KINDS)}
+        self.default_config["Kind"] = "Materials"
+        self.config_type["Kind"] = {
+            "type": "drop_down",
+            "options": list(KIND_LABELS),
+            "sub_configs": {label: [key] for label, key in KIND_LISTS.items()},
+        }
+        entries = WorldCatalog.load().entries
+        for label, key in KIND_LISTS.items():
+            titles = sorted(entry.title for entry in entries if entry.kind == KIND_LABELS[label])
+            self.default_config[key] = titles[0]
+            self.config_type[key] = {"type": "drop_down", "options": titles}
+        self._page_choice: tuple[str, int, int] | None = None
         self._hud_at = 0.0
         self._map_scale = MAP_SCALE_1080
         self._fight_at = 0.0
@@ -110,22 +111,26 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
         self._sprinting = False
 
     def validate_config(self, key, value):
-        if key == "Kind" and value not in KINDS:
-            return f"Kind must be one of {', '.join(KINDS)}."
-        if key == "Places to Visit" and not 1 <= int(value) <= 100:
-            return "Places to Visit must be between 1 and 100."
-        if key == "Map" and int(value) < 0:
-            return "Map must be 0 or a positive map ID."
+        if key == "Kind" and value not in KIND_LABELS:
+            return f"Kind must be one of {', '.join(KIND_LABELS)}."
+
+    def choose(self, title: str, kind: str, map_id: int, stops: int) -> None:
+        """What the Farming page picked. The map and the number of places are for the next run only."""
+        label = next(label for label, value in KIND_LABELS.items() if value == kind)
+        self.config["Kind"] = label
+        self.config[KIND_LISTS[label]] = title
+        self._page_choice = title, map_id, stops
+
+    def _map_and_stops(self, title: str) -> tuple[int, float]:
+        """Map 0 is detected from the coordinates."""
+        choice, self._page_choice = self._page_choice, None
+        return choice[1:] if choice and choice[0] == title else (0, math.inf)
 
     def run(self):
-        target = (self.config.get("Target") or "").strip()
-        kind = self.config.get("Kind", "mob")
-        map_id = int(self.config.get("Map", 0) or 0)
-        stops = int(self.config.get("Places to Visit", 5))
-        if kind not in KINDS:
-            raise ValueError(f"Unknown kind: {kind}")
-        if not 1 <= stops <= 100:
-            raise ValueError("Places to Visit must be between 1 and 100")
+        label = self.config["Kind"]
+        kind = KIND_LABELS[label]
+        target = self.config[KIND_LISTS[label]]
+        map_id, stops = self._map_and_stops(target)
 
         done = empty = unreached = 0
         self._avoid = []

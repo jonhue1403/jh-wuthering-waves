@@ -37,7 +37,8 @@ class World:
         executor = task.executor
         executor.method.width, executor.method.height = 1920, 1080
         executor.frame = np.zeros((1080, 1920, 3), np.uint8)
-        task.config = {**task.default_config, "Target": entry.title, "Kind": entry.kind, "Map": map_id, "Places to Visit": 4}
+        task.config = dict(task.default_config)
+        task.choose(entry.title, entry.kind, map_id, 4)
         task.key_config, task.info, task._enabled = {}, {}, True
         task.info_set = task.info.__setitem__
         task.log_error = task.log_info = Mock()
@@ -269,7 +270,7 @@ class TestFarmingWholeRun(unittest.TestCase):
         # On a cliff the player kept climbing, falling and fighting whatever stood below.
         task = FarmWorldTask(executor=Mock(), app=Mock())
         world = World(task, WorldCatalog.load(), WorldCatalog.load().find("Warborn Core", "material"), (11083, -4112))
-        task.config["Places to Visit"] = 1
+        task.choose("Warborn Core", "material", 8, 1)
 
         def stay(seconds):
             world.now += seconds

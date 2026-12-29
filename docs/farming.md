@@ -22,6 +22,14 @@ echo, or presses F to collect. It then goes on to the next place.
 The list (`assets/farming/`) comes from Kuro's public map and is shared with the Android app. Update both with
 `python android/tools/build_world.py`.
 
+## Farm World on the Tasks page
+
+It starts the same task with two choices: the **Kind**, and one thing from the list of that kind. It finds the map from
+your coordinates and farms until you stop it, for an hour at most.
+
+The coordinates of some maps overlap, so away from the main world it can take the wrong map for something that is on
+several. Choose the map on the Farming page then.
+
 ## Tried in the game
 
 On 26 December 2026, on a 1920x1080 PC client in English, on the Huanglong and Black Shores map:
