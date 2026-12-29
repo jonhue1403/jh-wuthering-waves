@@ -30,6 +30,10 @@ your coordinates and farms until you stop it, for an hour at most.
 The coordinates of some maps overlap, so away from the main world it can take the wrong map for something that is on
 several. Choose the map on the Farming page then.
 
+It does not press the game's **Switch Map** yet. Stand in the region where the thing is before you start, such as the New
+Federation for Warborn Core. On 29 December 2026 it was started far from there, the map did not follow its clicks, and
+it took all 15 beacons for locked ones. It now says to fast travel nearer instead.
+
 ## Tried in the game
 
 On 26 December 2026, on a 1920x1080 PC client in English, on the Huanglong and Black Shores map:

@@ -178,12 +178,16 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             if map_id == 0:
                 map_id = catalog.likely_map(readings[-1], next(iter(entry.places)))
                 if map_id not in entry.places:
-                    self._report(f"Not on a map with {entry.title}", kind, done, empty, unreached)
-                    self.log_error(f"Not on a map with {entry.title}")
+                    maps = " or ".join(catalog.maps[other] for other in entry.places)
+                    message = f"{entry.title} is not on this map ({catalog.maps[map_id]}). Travel to {maps} and start again"
+                    self._report(message, kind, done, empty, unreached)
+                    self.log_error(message)
                     return
                 known = self._known_places(catalog, entry, map_id)
                 here = coordinates.first(readings[-(FIRST_READS + 2):], known) or here
 
+            self.log_info(f"on map {map_id} at {here.x},{here.y},{height}")
+            too_far = f"Could not get to {entry.title} from here. Fast travel to a beacon near it yourself and start again"
             self._map_scale = MAP_SCALES_1080.get(map_id, MAP_SCALE_1080)
             beacons = list(catalog.beacons.get(map_id, ()))
             radius = planner.CAMP_RADIUS if kind == "mob" else 0.0
@@ -199,20 +203,23 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                     self._open_map = None
                     self._close_map()
                 if leg is None:
-                    self._report("No reachable places left", kind, done, empty, unreached)
+                    tried = done + empty + unreached
+                    self._report("No reachable places left" if tried else too_far, kind, done, empty, unreached)
                     break
                 if leg.beacon is not None:
                     self._report("Fast travelling", kind, done, empty, unreached)
                     arrived = self._travel(leg.beacon, here, beacons, deadline)
                     if arrived == LOCKED:
-                        self.log_info(f"locked beacon {leg.beacon.x},{leg.beacon.y}")
+                        # The bare map looks the same, when the map did not follow the clicks.
+                        self.log_info(f"locked or unseen beacon {leg.beacon.x},{leg.beacon.y}")
                         beacons.remove(leg.beacon)
                         continue
                     if arrived is None:
                         beacons.remove(leg.beacon)
                         bad_beacons += 1
                         if bad_beacons >= MAX_BAD_BEACONS:
-                            self._report("Too many failed beacons; stopped", kind, done, empty, unreached)
+                            tried = done + empty + unreached
+                            self._report("Too many failed beacons; stopped" if tried else too_far, kind, done, empty, unreached)
                             break
                         located = self._locate(known, deadline)
                         if located is None:

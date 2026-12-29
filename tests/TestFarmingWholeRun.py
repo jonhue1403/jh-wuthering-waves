@@ -202,6 +202,19 @@ class TestFarmingWholeRun(unittest.TestCase):
                     # This beacon was in view, but too high to click, and no other one was nearer to it.
                     self.assertEqual(Place(-452, -270), world.travels[0])
 
+    def test_says_what_to_do_when_the_map_cannot_be_moved_there(self):
+        # On 29 December 2026 it called all 15 beacons locked, because it never saw them.
+        catalog = WorldCatalog.load()
+        for start in ((1004, -5677), (-1169, 708)):
+            with self.subTest(start=start):
+                task = FarmWorldTask(executor=Mock(), app=Mock())
+                world = World(task, catalog, catalog.find("Warborn Core", "material"), start)
+                world.still = True
+                with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+                    task.run()
+                self.assertEqual([], world.travels)
+                self.assertIn("Fast travel to a beacon near it yourself", task.info["Action"])
+
     def test_locked_beacon(self):
         _, world = self.play("Vanguard Junrock", "mob", (-1175, 2126))
         task, world = self.play("Vanguard Junrock", "mob", (-1175, 2126), locked=world.travels[:1])
