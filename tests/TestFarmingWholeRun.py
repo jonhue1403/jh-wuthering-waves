@@ -6,8 +6,11 @@ from ok import Box
 
 import numpy as np
 
+from src.overworld.farming import regions
 from src.overworld.farming.catalog import Place, WorldCatalog
-from src.task.FarmWorldTask import COORD_BOX, TRAVEL_BUTTON_AREA, FarmWorldTask
+from src.task.FarmWorldTask import (
+    COORD_BOX, SWITCH_AREAS, SWITCH_BUTTON, SWITCH_REGIONS, SWITCH_TITLE, TRAVEL_BUTTON_AREA, FarmWorldTask,
+)
 from src.task.WWOneTimeTask import WWOneTimeTask
 
 SCALES = {8: 1.10, 906: 0.993}  # Pixels per metre, measured on the real maps.
@@ -19,8 +22,8 @@ MARKER = "marker"
 class World:
     """A flat world with the real places and beacons, played through the inputs the task sends."""
 
-    def __init__(self, task, catalog, entry, start, locked=(), dead=(), map_id=8):
-        self.scale, self.unlisted = SCALES[map_id], UNLISTED.get(map_id, [])
+    def __init__(self, task, catalog, entry, start, locked=(), dead=(), map_id=8, target_map=None):
+        self.scale, self.unlisted = SCALES.get(map_id, SCALES[8]), UNLISTED.get(map_id, [])
         self.task, self.entry = task, entry
         self.x, self.y = map(float, start)
         self.camera = self.facing = 40.0
@@ -30,15 +33,18 @@ class World:
         self.dead, self.clicked, self.unbeatable = set(dead), [], set()
         self.popup_at, self.popup, self.reach, self.maps = None, False, 12, 0
         self.still = False  # The bare map takes no clicks.
+        self.catalog, self.map_id, self.target_map = catalog, map_id, target_map or map_id
+        self.list_open, self.unfolded, self.part, self.scrolled, self.shown_map = False, None, None, 0, map_id
+        self.switches, self.no_list = 0, False
         task._is_locked = lambda x, y: min(self.beacons, key=lambda b: math.dist(self.screen(b), (x, y))) in self.locked or min(
             math.dist(self.screen(b), (x, y)) for b in self.beacons) > 40  # The bare map looks locked too.
-        self.left = set(entry.places[map_id])
+        self.left = set(entry.places[self.target_map])
         self.travels, self.pans, self.markers, self.fights = [], 0, 0, 0
         executor = task.executor
         executor.method.width, executor.method.height = 1920, 1080
         executor.frame = np.zeros((1080, 1920, 3), np.uint8)
         task.config = dict(task.default_config)
-        task.choose(entry.title, entry.kind, map_id, 4)
+        task.choose(entry.title, entry.kind, map_id if target_map is None else 0, 4)
         task.key_config, task.info, task._enabled = {}, {}, True
         task.info_set = task.info.__setitem__
         task.log_error = task.log_info = Mock()
@@ -47,7 +53,10 @@ class World:
         task.send_key, task.send_key_down, task.send_key_up = self.key, self.keys.add, self.keys.discard
         task.mouse_down = task.mouse_up = Mock()
         task.click = self.click
-        task.click_relative = lambda x, y, **kwargs: x > 0.9 or self.click(x * 1920, y * 1080, **kwargs)
+        task.click_relative = lambda x, y, **kwargs: self.list_open and self.close_list() or x > 0.9 or self.click(
+            x * 1920, y * 1080, **kwargs)
+        task.scroll_relative = lambda x, y, count: setattr(self, "scrolled", max(0, min(
+            self.scrolled - count, len(self.areas()) - 8))) if self.list_open else None
         task.middle_click = task.center_camera = self.recenter
         task.in_team_and_world = lambda: not self.map_open and not self.popup
         task.in_team = lambda: (not self.map_open, 0, 3)
@@ -79,11 +88,50 @@ class World:
         elif key == "m":
             self.maps += 1
             self.map_open, self.origin, self.panel = True, (960, 540), None
+            self.show(self.map_id)
         elif key == "esc":
-            self.map_open = self.popup = False
+            self.map_open = self.popup = self.list_open = False
         elif key == "f":
             self.left.discard(self.nearest())
         self.sleep(after_sleep)
+
+    def show(self, map_id, scale=None):
+        self.shown_map, self.beacons = map_id, self.catalog.beacons[map_id]
+        self.scale, self.unlisted = scale or SCALES.get(map_id, SCALES[8]), UNLISTED.get(map_id, [])
+
+    def close_list(self):
+        self.list_open = False
+        return True
+
+    def names(self):
+        """The left half of the Switch Map list with the part of the chosen region unfolded, as (name, height)."""
+        names = []
+        for name in dict.fromkeys(region.name for region in regions.REGIONS):
+            names.append(name)
+            if name == self.unfolded:
+                names += dict.fromkeys(region.part for region in regions.REGIONS if region.name == name and region.part)
+        return [(name, 171 + 90 * i) for i, name in enumerate(names)]
+
+    def areas(self):
+        """Every third beacon stands for the middle of an area."""
+        result = []
+        for region in regions.REGIONS:
+            if (region.part or region.name) == self.part:
+                mine = [b for b in self.catalog.beacons[region.map_id] if regions.region_of(region.map_id, b) == region]
+                result += [(f"Area {region.map_id} {i}", region.map_id, middle) for i, middle in enumerate(mine[::3])]
+        return result
+
+    def click_list(self, x, y):
+        if x < 1400:
+            name = min(self.names(), key=lambda row: abs(row[1] - y))[0]
+            if any(region.name == name and region.part for region in regions.REGIONS):
+                self.unfolded, self.part = None if self.unfolded == name else name, None
+            else:
+                self.part, self.scrolled = name, 0
+        elif (row := self.scrolled + round((y - 183) / 92)) < len(self.areas()):
+            _, map_id, middle = self.areas()[row]
+            self.show(map_id, regions.SWITCHED_SCALE_1080)
+            self.origin = 960 - self.scale * (middle.x - self.x), 540 - self.scale * (middle.y - self.y)
 
     def at(self):
         return Place(round(self.x), round(self.y))
@@ -108,13 +156,18 @@ class World:
         return not self.map_open
 
     def click(self, x=-1, y=-1, after_sleep=0, **_):
-        if isinstance(x, Box) and self.panel == MARKER:
+        if self.list_open:
+            self.click_list(*(x.center() if isinstance(x, Box) else (x, y)))
+        elif isinstance(x, Box) and x.name == "Switch Map":
+            self.list_open, self.switches, self.panel = True, self.switches + 1, None
+        elif isinstance(x, Box) and self.panel == MARKER:
             self.markers += 1
         elif isinstance(x, Box) and self.panel in self.dead:
             self.panel = None  # The button did something else and the map stays open.
         elif isinstance(x, Box):
             self.x, self.y = self.panel.x + 4.0, self.panel.y - 3.0
             self.travels.append(self.panel)
+            self.map_id = self.shown_map
             self.map_open, self.panel = False, None
         elif self.panel:
             self.panel = None  # As in the game, a click beside an open panel only closes it.
@@ -136,6 +189,15 @@ class World:
     def ocr(self, *area, box=None, **_):
         if area == COORD_BOX:
             return [] if self.map_open or self.popup else [Box(40, 1040, 300, 30, name=f"{self.at().x},{self.at().y},20 2026-12-25 08:06")]
+        if area == SWITCH_BUTTON:
+            return [Box(1500, 995, 130, 25, name="Switch Map")] if self.map_open and not (self.list_open or self.no_list) else []
+        if area == SWITCH_TITLE:
+            return [Box(1100, 50, 150, 40, name="Switch Map")] if self.list_open else []
+        if area == SWITCH_REGIONS:
+            return [Box(1077, y - 15, 200, 30, name=name) for name, y in self.names()] if self.list_open else []
+        if area == SWITCH_AREAS:
+            rows = self.areas()[self.scrolled:self.scrolled + 8] if self.list_open else []
+            return [Box(1473, 168 + 92 * i, 200, 30, name=name) for i, (name, *_) in enumerate(rows)]
         if area == TRAVEL_BUTTON_AREA:
             return [Box(1580, 995, 60, 25, name="Add" if self.panel == MARKER else "Fast Travel")]
         return [Box(1344, 545, 100, 20, name=self.entry.title.replace(" ", ""))]
@@ -145,7 +207,7 @@ class World:
         return Box(1220, 545, 20, 20) if near and not self.map_open else None
 
     def in_combat(self, *_):
-        return self.entry.kind in ("mob", "material") and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= self.reach
+        return self.entry.kind in ("mob", "material") and self.map_id == self.target_map and not self.map_open and bool(self.left) and self.nearest().distance_to(self.at()) <= self.reach
 
     def fight(self, **_):
         self.fights += 1
@@ -192,7 +254,7 @@ class TestFarmingWholeRun(unittest.TestCase):
             with self.subTest(name):
                 task = FarmWorldTask(executor=Mock(), app=Mock())
                 world = World(task, catalog, catalog.find(name, "material"), start)
-                world.still = True
+                world.still = world.no_list = True
                 with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
                     task.run()
                 self.assertEqual(4, task.info["Cleared"], task.info)
@@ -205,15 +267,50 @@ class TestFarmingWholeRun(unittest.TestCase):
     def test_says_what_to_do_when_the_map_cannot_be_moved_there(self):
         # On 29 December 2026 it called all 15 beacons locked, because it never saw them.
         catalog = WorldCatalog.load()
-        for start in ((1004, -5677), (-1169, 708)):
+        for start_map, start in ((8, (1004, -5677)), (8, (-1169, 708)), (906, (-1172, -8801))):
             with self.subTest(start=start):
                 task = FarmWorldTask(executor=Mock(), app=Mock())
-                world = World(task, catalog, catalog.find("Warborn Core", "material"), start)
-                world.still = True
+                world = World(task, catalog, catalog.find("Warborn Core", "material"), start, map_id=start_map, target_map=8)
+                world.still = world.no_list = True
                 with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
                     task.run()
                 self.assertEqual([], world.travels)
-                self.assertIn("Fast travel to a beacon near it yourself", task.info["Action"])
+                self.assertIn("Fast travel to a beacon near it yourself (Main world", task.info["Action"])
+
+    def test_switches_to_any_region_from_any_map(self):
+        catalog = WorldCatalog.load()
+        starts = {8: (-1172, 708), 906: (133, -6596), 909: (1236, 900)}
+        for start_map, start in starts.items():
+            for region in regions.REGIONS:
+                near = [e for e in catalog.entries if e.kind == "mob" and max(
+                    e.places, key=lambda m: len(e.places[m])) == region.map_id and any(
+                    regions.region_of(region.map_id, p) == region and region.gap(p) == 0 for p in e.places[region.map_id])]
+                if not near or start_map in near[0].places and start_map != region.map_id:
+                    continue
+                entry = near[0]
+                with self.subTest(start_map=start_map, region=region[:3], entry=entry.title):
+                    task = FarmWorldTask(executor=Mock(), app=Mock())
+                    world = World(task, catalog, entry, start, map_id=start_map, target_map=region.map_id)
+                    # Its beacons are so far apart that the bare map between them has to take a click.
+                    world.still = region.map_id != 905
+                    with patch.object(WWOneTimeTask, "run"), patch(
+                            "src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+                        task.run()
+                    self.assertEqual(region.map_id, world.map_id, task.info)
+                    self.assertGreaterEqual(task.info["Cleared"], 1, task.info)
+                    self.assertEqual(set(), world.keys)
+
+    def test_the_two_failed_runs_of_29_december(self):
+        catalog = WorldCatalog.load()
+        for start_map, start in ((906, (-1172, -8801)), (8, (1004, -5677))):
+            with self.subTest(start_map=start_map):
+                task = FarmWorldTask(executor=Mock(), app=Mock())
+                world = World(task, catalog, catalog.find("Warborn Core", "material"), start, map_id=start_map, target_map=8)
+                world.still = True
+                with patch.object(WWOneTimeTask, "run"), patch("src.task.FarmWorldTask.time.monotonic", lambda: world.now):
+                    task.run()
+                self.assertEqual(4, task.info["Cleared"], task.info)
+                self.assertGreaterEqual(world.switches, 1)
 
     def test_locked_beacon(self):
         _, world = self.play("Vanguard Junrock", "mob", (-1175, 2126))

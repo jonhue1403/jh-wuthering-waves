@@ -9,7 +9,7 @@ import time
 import cv2
 from ok import TaskDisabledException
 
-from src.overworld.farming import coord_digits, coordinates, map_view, minimap_camera, planner
+from src.overworld.farming import coord_digits, coordinates, map_view, minimap_camera, planner, regions
 from src.overworld.farming.catalog import Place, WorldCatalog, WorldEntry
 from src.overworld.farming.walker import ARRIVED, NEAR_ITEM, Step, Walker
 from src.overworld.farming.way_around import WayAround
@@ -30,6 +30,18 @@ CLEAR_X = (0.28, 0.85)  # The task banners at the left take clicks.
 CLEAR_Y = (0.2, 0.85)
 BANNERS_Y = (0.36, 0.85)  # Between these heights the left side of the map is free too.
 MAP_CLOSE_PANEL = (0.365, 0.278)
+SWITCH_BUTTON = (0.74, 0.88, 0.95, 0.99)
+SWITCH_TITLE = (0.54, 0.02, 0.7, 0.1)
+SWITCH_REGIONS = (0.54, 0.1, 0.72, 0.95)
+SWITCH_AREAS = (0.75, 0.12, 0.96, 0.84)
+SWITCH_CLOSE = (0.942, 0.059)
+AREA_NAME_X = (0.7604, 0.7724)  # Names on the map behind the list start elsewhere.
+AREA_X = 0.845
+AREA_LINE = 0.04  # A long name has two lines, this close together.
+AREA_PAGES = 5
+FAR_ON_MAP = 2.0  # Half screens to a beacon, from where choosing it in the list is safer than moving the map.
+# Stands for the position while the wanted thing is on another map, too far from everything to walk.
+ELSEWHERE = Place(100_000, 100_000)
 SPARE_PANS = 8
 ICON_CLEARANCE = 45.0
 MAX_DETOURS = 4  # Clicks on beacons in a row that bring the map no nearer.
@@ -73,6 +85,7 @@ def _prompt_names(entry: WorldEntry) -> tuple[str, ...]:
 
 
 LOCKED = "locked"
+LOST = "lost"
 
 
 class _StopRun(Exception):
@@ -99,6 +112,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self.default_config[key] = titles[0]
             self.config_type[key] = {"type": "drop_down", "options": titles}
         self._page_choice: tuple[str, int, int] | None = None
+        self._catalog: WorldCatalog | None = None
+        self._map_id = 0
         self._hud_at = 0.0
         self._map_scale = MAP_SCALE_1080
         self._fight_at = 0.0
@@ -176,18 +191,21 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                 return
             here, height, readings = located
             if map_id == 0:
-                map_id = catalog.likely_map(readings[-1], next(iter(entry.places)))
+                map_id = (self._map_around(catalog, readings, deadline)
+                          or catalog.likely_map(readings[-1], next(iter(entry.places))))
                 if map_id not in entry.places:
-                    maps = " or ".join(catalog.maps[other] for other in entry.places)
-                    message = f"{entry.title} is not on this map ({catalog.maps[map_id]}). Travel to {maps} and start again"
-                    self._report(message, kind, done, empty, unreached)
-                    self.log_error(message)
-                    return
-                known = self._known_places(catalog, entry, map_id)
-                here = coordinates.first(readings[-(FIRST_READS + 2):], known) or here
+                    self.log_info(f"on map {map_id} at {here.x},{here.y},{height}, and {entry.title} is on {list(entry.places)}")
+                    map_id = max(entry.places, key=lambda other: len(entry.places[other]))
+                    known = self._known_places(catalog, entry, map_id)
+                    here = ELSEWHERE
+                else:
+                    known = self._known_places(catalog, entry, map_id)
+                    here = coordinates.first(readings[-(FIRST_READS + 2):], known) or here
 
-            self.log_info(f"on map {map_id} at {here.x},{here.y},{height}")
-            too_far = f"Could not get to {entry.title} from here. Fast travel to a beacon near it yourself and start again"
+            self.log_info(f"farming map {map_id} from {here.x},{here.y},{height}")
+            too_far = (f"Could not get to {entry.title} from here. "
+                       f"Fast travel to a beacon near it yourself ({catalog.maps[map_id]}) and start again")
+            self._catalog, self._map_id = catalog, map_id
             self._map_scale = MAP_SCALES_1080.get(map_id, MAP_SCALE_1080)
             beacons = list(catalog.beacons.get(map_id, ()))
             radius = planner.CAMP_RADIUS if kind == "mob" else 0.0
@@ -221,6 +239,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
                             tried = done + empty + unreached
                             self._report("Too many failed beacons; stopped" if tried else too_far, kind, done, empty, unreached)
                             break
+                        if here == ELSEWHERE:
+                            continue
                         located = self._locate(known, deadline)
                         if located is None:
                             break
@@ -426,27 +446,120 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self.sleep(0.2)
         return False
 
-    def _travel(
-        self, beacon: Place, here: Place, beacons: list[Place], deadline: float
-    ) -> tuple[Place, int] | str | None:
-        self._check_stop(deadline)
-        center = (self.width / 2.0, self.height / 2.0)
-        if self._open_map:
-            (view, icons), self._open_map = self._open_map, None
+    def _names(self, area: tuple[float, float, float, float]) -> list[tuple[str, object]]:
+        return [(_normalize(str(box.name)), box) for box in self.ocr(*area) or []]
+
+    def _switch_list_open(self) -> bool:
+        return any("switchmap" in name for name, _ in self._names(SWITCH_TITLE))
+
+    def _find_region(self, name: str):
+        return next((box for shown, box in self._names(SWITCH_REGIONS) if shown == _normalize(name)), None)
+
+    def _area_rows(self) -> list[tuple[str, float]]:
+        """The areas in the right half of the Switch Map list, with the height of each on the screen."""
+        lines = sorted(
+            (box.y + box.height / 2.0, name) for name, box in self._names(SWITCH_AREAS)
+            if AREA_NAME_X[0] <= box.x / self.width <= AREA_NAME_X[1]
+        )
+        rows: list[tuple[str, float]] = []
+        for y, name in lines:
+            if rows and y - rows[-1][1] < AREA_LINE * self.height:
+                rows[-1] = rows[-1][0] + name, (rows[-1][1] + y) / 2.0
+            else:
+                rows.append((name, y))
+        return rows
+
+    def _off_view(self, view: map_view.MapView, here: Place, beacon: Place) -> float:
+        """How far a beacon is from the middle of the map, where 1 is the edge of the part that takes clicks."""
+        x, y = map_view.on_screen(view, here, beacon)
+        return max(abs(x / self.width - 0.5) / (0.5 - CLEAR_X[0]), abs(y / self.height - 0.5) / (0.5 - CLEAR_Y[0]))
+
+    def _choose_region(self, region: regions.Region) -> bool:
+        if not region.part:
+            box = self._find_region(region.name)
         else:
-            self.send_key("m", after_sleep=1.0)
-            if not self._wait_map_open(deadline):
-                self._close_map()
-                return None
-            self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
+            box = self._find_region(region.part)
+            if box is None and (parent := self._find_region(region.name)):
+                self.click(parent, after_sleep=1.0)
+                self.next_frame()
+                box = self._find_region(region.part)
+        if box is None:
+            return False
+        self.click(box, after_sleep=1.5)
+        self.next_frame()
+        return True
+
+    def _switch_map(
+        self, beacon: Place, here: Place, deadline: float
+    ) -> tuple[map_view.MapView, list[tuple[float, float]]] | str | None:
+        """Bring ``beacon`` into view with the game's Switch Map list; LOST when that moved the map to no avail."""
+        region = regions.region_of(self._map_id, beacon)
+        button = next((box for name, box in self._names(SWITCH_BUTTON) if "switchmap" in name), None)
+        if region is None or button is None:
+            return None
+        self.click(button, after_sleep=1.0)
+        for _ in range(4):
             self.next_frame()
-            guess = map_view.MapView(self._map_scale * self.height / 1080.0, center)
+            if self._switch_list_open():
+                break
+            self.sleep(0.5)
+        else:
+            return LOST
+        center = (self.width / 2.0, self.height / 2.0)
+
+        def look() -> tuple[map_view.MapView | None, list[tuple[float, float]]]:
             icons = self._find_map_icons()
-            view = (
-                map_view.fit(icons, beacons, here, center, guess=guess)
-                or map_view.fit(icons, beacons, here, center)
-                or guess
-            )
+            return regions.recognise(icons, self._catalog, region, here, center), icons
+
+        def choose(y: float) -> map_view.MapView | None:
+            self.click(int(self.width * AREA_X), int(round(y)), after_sleep=1.0)
+            self.next_frame()
+            return look()[0]
+
+        if not self._choose_region(region):
+            self.log_info(f"{region.name} {region.part} is not in the Switch Map list")
+            return LOST
+        best, seen = (math.inf, ""), set()
+        for _ in range(AREA_PAGES):
+            fresh = [row for row in self._area_rows() if row[0] not in seen]
+            for name, y in fresh:
+                self._check_stop(deadline)
+                seen.add(name)
+                view = choose(y)
+                off = self._off_view(view, here, beacon) if view else math.inf
+                self.log_info(f"area {name}: {'beacon %.1f half screens away' % off if view else 'not recognised'}")
+                best = min(best, (off, name))
+                if off <= 1.0:
+                    break
+            if best[0] <= 1.0 or not fresh:
+                break
+            self.scroll_relative(AREA_X, 0.5, -5)
+            self.sleep(0.5)
+            self.next_frame()
+        if best[0] == math.inf:
+            return LOST
+        if best[0] > 1.0:
+            # None of them shows it, so go on from the nearest.
+            self.scroll_relative(AREA_X, 0.5, 30)
+            for _ in range(AREA_PAGES):
+                self.sleep(0.5)
+                self.next_frame()
+                y = next((y for name, y in self._area_rows() if name == best[1]), None)
+                if y is not None:
+                    choose(y)
+                    break
+                self.scroll_relative(AREA_X, 0.5, -5)
+        self.click_relative(*SWITCH_CLOSE, after_sleep=1.0)
+        self.next_frame()
+        view, icons = look()
+        return (view, icons) if view else LOST
+
+    def _pan_to(
+        self, view: map_view.MapView, icons: list[tuple[float, float]], sure: bool, beacon: Place, here: Place,
+        beacons: list[Place], deadline: float
+    ) -> tuple[map_view.MapView, list[tuple[float, float]], bool] | None:
+        """Move the open map until ``beacon`` can be clicked. Without ``sure`` its beacons did not confirm where it is."""
+        center = (self.width / 2.0, self.height / 2.0)
         min_x, max_x = self.width * CLEAR_X[0], self.width * CLEAR_X[1]
         min_y, max_y = self.height * CLEAR_Y[0], self.height * CLEAR_Y[1]
         bx, by = map_view.on_screen(view, here, beacon)
@@ -459,9 +572,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self._check_stop(deadline)
             bx, by = map_view.on_screen(view, here, beacon)
             if min_x <= bx <= max_x and min_y <= by <= max_y:
-                break
+                return view, icons, sure
             if pans >= max_pans or missed and self._map_misses >= MAX_MAP_MISSES:
-                self._close_map()
                 return None
             px, py = max(min_x, min(max_x, bx)), max(min_y, min(max_y, by))
             px, py = center[0] + (px - center[0]) * reach, center[1] + (py - center[1]) * reach
@@ -483,7 +595,8 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             self.next_frame()
             icons = self._find_map_icons()
             moved = map_view.MapView(view.scale, (view.origin[0] + center[0] - px, view.origin[1] + center[1] - py))
-            before, view = view, map_view.fit(icons, beacons, here, center, guess=moved) or moved
+            seen = map_view.fit(icons, beacons, here, center, guess=moved)
+            before, view, sure = view, seen or moved, bool(seen)
             # Something of the game's own lay under that point if the map stayed, so click nearer to the middle.
             missed = not stone and math.dist(before.origin, view.origin) < 5.0
             if missed:
@@ -491,6 +604,80 @@ class FarmWorldTask(WWOneTimeTask, BaseCombatTask):
             if not stone:
                 pans += 1
                 self._map_misses = self._map_misses + 1 if missed else 0
+
+    def _open_big_map(self, deadline: float) -> list[tuple[float, float]] | None:
+        """The beacon icons on the freshly opened map."""
+        self.send_key("m", after_sleep=1.0)
+        if not self._wait_map_open(deadline):
+            self._close_map()
+            return None
+        self.click_relative(*MAP_ZOOM_SLIDER, after_sleep=0.5)
+        self.next_frame()
+        return self._find_map_icons()
+
+    def _fit_around(
+        self, icons: list[tuple[float, float]], beacons: list[Place], here: Place, scale: float
+    ) -> map_view.MapView | None:
+        center = (self.width / 2.0, self.height / 2.0)
+        guess = map_view.MapView(scale * self.height / 1080.0, center)
+        view = map_view.fit(icons, beacons, here, center, guess=guess) or map_view.fit(icons, beacons, here, center)
+        # The map opens with the player on it, so anything else is a chance match with another map.
+        if view and 0 <= view.origin[0] <= self.width and 0 <= view.origin[1] <= self.height:
+            return view
+        return None
+
+    def _map_around(self, catalog: WorldCatalog, readings: list[tuple[int, int, int]], deadline: float) -> int | None:
+        """Where maps share these coordinates, the beacons around the player tell which one it is."""
+        candidates = catalog.maps_near(readings[-1])
+        if len(candidates) < 2:
+            return None
+        icons = self._open_big_map(deadline)
+        if icons is None:
+            return None
+        found = {}
+        for map_id in candidates:
+            beacons = list(catalog.beacons[map_id])
+            here = coordinates.first(readings[-(FIRST_READS + 2):], beacons)
+            view = here and self._fit_around(icons, beacons, here, MAP_SCALES_1080.get(map_id, MAP_SCALE_1080))
+            if view:
+                found[map_id] = regions.matches(icons, view, here, beacons, regions.MATCH_PIXELS * self.height / 1080.0)
+        self._close_map()
+        best = [map_id for map_id, count in found.items() if count == max(found.values())]
+        self.log_info(f"maps that fit the {len(icons)} beacons around: {found}")
+        return best[0] if len(best) == 1 else None
+
+    def _travel(
+        self, beacon: Place, here: Place, beacons: list[Place], deadline: float
+    ) -> tuple[Place, int] | str | None:
+        self._check_stop(deadline)
+        if self._open_map:
+            (view, icons), self._open_map = self._open_map, None
+            fitted = view
+        else:
+            icons = self._open_big_map(deadline)
+            if icons is None:
+                return None
+            fitted = None if here == ELSEWHERE else self._fit_around(icons, beacons, here, self._map_scale)
+            view = fitted or map_view.MapView(self._map_scale * self.height / 1080.0, (self.width / 2.0, self.height / 2.0))
+        shown = None
+        near = fitted and self._off_view(view, here, beacon) <= FAR_ON_MAP
+        if near:
+            shown = self._pan_to(view, icons, True, beacon, here, beacons, deadline)
+        if shown is None or not shown[2]:
+            switched = self._switch_map(beacon, here, deadline)
+            if switched == LOST:
+                self.log_info(f"Switch Map did not lead to beacon {beacon.x},{beacon.y}")
+                self.screenshot("switch_map")
+                shown = None
+            elif switched:
+                shown = self._pan_to(*switched, True, beacon, here, beacons, deadline)
+            elif not near and here != ELSEWHERE:
+                shown = self._pan_to(view, icons, bool(fitted), beacon, here, beacons, deadline)
+        if shown is None:
+            self._close_map()
+            return None
+        view, icons, _ = shown
+        bx, by = map_view.on_screen(view, here, beacon)
         if self._is_locked(bx, by):
             # The next beacon is mostly near, and closing the map would cost the whole way over it again.
             self._open_map = view, icons

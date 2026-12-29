@@ -119,16 +119,6 @@ class TestFarmWorldTask(unittest.TestCase):
                 self._run(task, catalog)
                 self.assertEqual(cleared, task.info["Cleared"], task.info)
 
-    def test_on_another_map_it_names_the_right_one(self):
-        # On 29 December 2026 the team stood here in Lahai-Roi, and Warborn Core is on the main world only.
-        task = self._make_task()
-        task.config["Material"] = "Warborn Core"
-        task.ocr.return_value = _ocr("-1172,-8801,558 2026-12-29 23:53:55+8 HD", x=10, y=1040)
-        self._run(task, WorldCatalog.load())
-        self.assertIn("not on this map (Lahai-Roi)", task.info["Action"])
-        self.assertIn("Main world", task.info["Action"])
-        task.click.assert_not_called()
-
     def test_a_choice_from_the_farming_page_does_not_outlive_its_run(self):
         task = self._make_task()
         task.choose("Wolf", "mob", 8, 2)

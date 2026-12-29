@@ -6,7 +6,7 @@ echo, or presses F to collect. It then goes on to the next place.
 
 - **Materials** lists what mobs drop, such as Exoswarm Core. The row names the mobs that drop it on the chosen map, and the
   task goes to the nearest of them each time. All four grades (LF, MF, HF and FF) drop from the same mobs.
-- The task cannot change maps, so travel to the chosen map first.
+- The chosen map can be another one than you are on. The task then uses the game's **Switch Map**.
 - Which mob drops what is in `src/overworld/farming/materials.py`, from the game's data of version 4.0.
 - The game must be in English or Chinese, and in the open world. The position is read from the coordinates that the
   game prints bottom left, so they must be visible.
@@ -27,12 +27,16 @@ The list (`assets/farming/`) comes from Kuro's public map and is shared with the
 It starts the same task with two choices: the **Kind**, and one thing from the list of that kind. It finds the map from
 your coordinates and farms until you stop it, for an hour at most.
 
-The coordinates of some maps overlap, so away from the main world it can take the wrong map for something that is on
-several. Choose the map on the Farming page then.
+Start it anywhere in the open world. When the target is on another map or far away, it presses the game's **Switch
+Map**, chooses the region, and clicks through the areas until it recognises the beacon it wants. Something that is on
+several maps is farmed on the one you are on, or else on the one with the most places. Where the coordinates of maps
+overlap, the task first opens the map and compares the beacons around you.
 
-It does not press the game's **Switch Map** yet. Stand in the region where the thing is before you start, such as the New
-Federation for Warborn Core. On 29 December 2026 it was started far from there, the map did not follow its clicks, and
-it took all 15 beacons for locked ones. It now says to fast travel nearer instead.
+- This needs the game in English. In other languages, travel near the target yourself first.
+- The regions and their beacons are in `src/overworld/farming/regions.py`, checked against screenshots of all nine lists
+  from 29 December 2026. A new region of the game has to be added there.
+- The Chronorift Metropolis has a single beacon, which is too few to recognise. In the Fabricatorium of the Deep the
+  beacons are far apart, so it may not reach all of them.
 
 ## Tried in the game
 
